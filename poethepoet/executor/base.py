@@ -548,12 +548,12 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 )
 
     def _resolve_executable(self, executable: str):
+        # Resolve executables against the PATH that the subprocess will see
+        search_path = self.env.get("PATH")
         if self._should_resolve_python and executable == "python":
-            # Search the PATH the task runs with, which may differ from poe's own
-            task_path = self.env.get("PATH")
-            if python := shutil.which("python", path=task_path):
+            if python := shutil.which("python", path=search_path):
                 yield python
-            elif python3 := shutil.which("python3", path=task_path):
+            elif python3 := shutil.which("python3", path=search_path):
                 yield python3
             else:
                 self._io.print_debug(
@@ -570,7 +570,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         else:
             # Attempt to explicitly resolve the target executable, because we can't
             # count on the OS to do this consistently.
-            yield shutil.which(executable) or executable
+            yield shutil.which(executable, path=search_path) or executable
 
     @classmethod
     def get_executor_class(cls, key: str) -> type[PoeExecutor]:
