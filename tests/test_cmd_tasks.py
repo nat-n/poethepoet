@@ -945,20 +945,6 @@ def test_invalid_template_in_option_is_reported(
     assert "Traceback" not in result.capture + result.stderr
 
 
-def test_capture_stdout_to_missing_directory_is_reported(run_poe, temp_pyproject):
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.t]
-        cmd = "poe_test_echo hi"
-        capture_stdout = "missing/out.txt"
-        """)
-    result = run_poe("t", cwd=project_path)
-    assert result.code == 1
-    assert (
-        f"Error: Couldn't open {str(project_path / 'missing' / 'out.txt')!r} to "
-        "capture task output: "
-    ) in result.capture
-
-
 def test_project_path_with_dollar_is_not_expanded(run_poe, tmp_path):
     project_path = tmp_path / "p$HOME"
     project_path.mkdir()
@@ -969,3 +955,41 @@ def test_project_path_with_dollar_is_not_expanded(run_poe, tmp_path):
     assert result.stdout == f"{project_path}\n"
     result = run_poe("seq", cwd=project_path)
     assert result.stdout == f"{project_path}\n"
+
+
+@pytest.mark.parametrize(
+    ("capture_stdout", "expected_path", "warning"),
+    [
+        ("missing_dir/out.txt", "missing_dir/out.txt", ""),
+        ("existing_dir", "existing_dir", ""),
+        (
+            "${UNSET_CAPTURE_PATH}",
+            "",
+            "Warning: Variable $UNSET_CAPTURE_PATH referenced in the capture_stdout "
+            "option of task 'capture' is not set\n",
+        ),
+    ],
+    ids=["missing_dir", "existing_dir", "unset_var"],
+)
+def test_cmd_with_capture_stdout_to_unwritable_path(
+    run_poe, temp_pyproject, capture_stdout, expected_path, warning
+):
+    """
+    A capture_stdout path that cannot be opened for writing gives a clear error
+    """
+    project_path = temp_pyproject(
+        "[tool.poe.tasks.capture]\n"
+        'cmd = "poe_test_echo hi"\n'
+        f'capture_stdout = "{capture_stdout}"\n'
+    )
+    project_path.joinpath("existing_dir").mkdir()
+
+    result = run_poe("capture", cwd=project_path)
+    assert result.code == 1
+    assert result.capture.startswith(
+        f"{warning}Poe <= poe_test_echo hi\n"
+        "Error: Cannot open file "
+        f"{str(project_path.joinpath(expected_path))!r} for capture_stdout"
+    )
+    assert result.stdout == ""
+    assert result.stderr == ""

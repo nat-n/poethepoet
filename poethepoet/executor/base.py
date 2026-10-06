@@ -478,6 +478,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 ),
                 io=self._io,
             )
+        capture_file = None
         popen_kwargs["env"] = dict(
             (self.env.get_subprocess_env_vars() if env is None else env),
             POE_ACTIVE=self.__key__,
@@ -491,12 +492,13 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 else:
                     try:
                         # ruff: noqa: SIM115, ASYNC230
-                        popen_kwargs["stdout"] = open(self.capture_stdout, "wb")
+                        capture_file = open(self.capture_stdout, "wb")
                     except OSError as error:
                         raise ExecutionError(
-                            f"Couldn't open {str(self.capture_stdout)!r} to capture "
-                            f"task output: {error.strerror}"
-                        ) from None
+                            f"Cannot open file {str(self.capture_stdout)!r} for "
+                            f"capture_stdout: {error.strerror}"
+                        ) from error
+                    popen_kwargs["stdout"] = capture_file
             else:
                 popen_kwargs["stdout"] = PIPE
 
@@ -509,10 +511,17 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         # TODO: exclude the subprocess from coverage more gracefully
         _stop_coverage()
 
-        if shell:
-            proc = await asyncio.create_subprocess_shell("".join(cmd), **popen_kwargs)
-        else:
-            proc = await asyncio.create_subprocess_exec(*cmd, **popen_kwargs)
+        try:
+            if shell:
+                proc = await asyncio.create_subprocess_shell(
+                    "".join(cmd), **popen_kwargs
+                )
+            else:
+                proc = await asyncio.create_subprocess_exec(*cmd, **popen_kwargs)
+        finally:
+            if capture_file is not None:
+                # The subprocess has its own handle on the file
+                capture_file.close()
 
         if input is not None:
             # TODO: Track the write task so we can cancel it if needed, and prevent GC
