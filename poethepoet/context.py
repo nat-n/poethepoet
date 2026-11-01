@@ -483,6 +483,10 @@ class TaskOutputCache:
         command interpolation works in bash. Pass collapse_whitespace=False to
         retrieve the raw output unmodified, e.g. for parsing as an env file.
         """
+        if (output := self._captured_stdout.get(invocation)) is None:
+            raise ExecutionError(
+                f"No captured output available for task {invocation[0]!r}"
+            )
         if not collapse_whitespace:
-            return self._captured_stdout[invocation]
-        return re.sub(r"\s+", " ", self._captured_stdout[invocation].strip("\r\n"))
+            return output
+        return re.sub(r"\s+", " ", output.strip("\r\n"))
