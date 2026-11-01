@@ -331,28 +331,50 @@ class PoeConfig:
         """
         Find the project config file, and return its content and path.
         """
-        for config_file in PoeConfigFile.find_config_files(
-            target_path=Path(target_path or self._cwd),
+        config_file = self._find_config_file(
+            target_path or self._cwd,
             filenames=self._config_filenames,
             search_parent=not target_path,
+        )
+        if not (config_content := config_file.load()):
+            raise ConfigValidationError(
+                f"Config file at {config_file.path} is empty or invalid",
+                filename=str(config_file.path),
+            )
+        return config_content, config_file.path
+
+    @classmethod
+    def find_config_file(cls, target_path: Path) -> Path:
+        """
+        Get the resolved path of the poe config file at the given path, which may be a
+        config file or a directory containing one. Parent directories are not searched.
+        """
+        return cls._find_config_file(
+            target_path, filenames=cls._config_filenames, search_parent=False
+        ).path.resolve()
+
+    @staticmethod
+    def _find_config_file(
+        target_path: Path | str, filenames: Sequence[str], search_parent: bool
+    ) -> PoeConfigFile:
+        """
+        Get the first valid config file found from the target_path, raising the error
+        from a config file that fails to parse, or if no config file is found.
+        """
+        for config_file in PoeConfigFile.find_config_files(
+            target_path=Path(target_path),
+            filenames=filenames,
+            search_parent=search_parent,
         ):
-            config_content = config_file.load()
+            config_file.load()
 
             if config_file.error:
                 raise config_file.error
 
             if config_file.is_valid:
-                if not config_content:
-                    raise ConfigValidationError(
-                        f"Config file at {config_file.path} is empty or invalid",
-                        filename=str(config_file.path),
-                    )
-                return config_content, config_file.path
+                return config_file
 
-        raise PoeException(
-            "No poe configuration found from location "
-            f"{self._cwd if target_path is None else target_path}"
-        )
+        raise PoeException(f"No poe configuration found from location {target_path}")
 
     async def _load_packages(self, strict: bool = True):
         if not self._project_config.options.include_script:

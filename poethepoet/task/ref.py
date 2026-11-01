@@ -200,6 +200,12 @@ class RefTask(PoeTask):
         else:
             ref_invocation = (*invocation_tokens, *extra_args)
 
+        if self.spec.options.project:
+            await self._run_in_project(
+                self.spec.options.project, ref_invocation, context, env, task_state
+            )
+            return
+
         task_spec = self.ctx.specs.get(ref_invocation[0])
         task = task_spec.create_task(
             invocation=ref_invocation,
@@ -231,20 +237,61 @@ class RefTask(PoeTask):
                 raise
         self._save_captured_output(context, task)
 
-    def _save_captured_output(self, context: RunContext, task: PoeTask):
+    async def _run_in_project(
+        self,
+        project: str,
+        ref_invocation: tuple[str, ...],
+        context: RunContext,
+        env: TaskEnv,
+        task_state: PoeTaskRun,
+    ):
         """
-        The referenced task's output is saved under its own invocation, so save it
-        for this ref task too, e.g. for a task that uses this one. If the referenced
-        task saved no output, e.g. because it failed to start and that was ignored,
-        save empty output.
+        Run the referenced task in the project given by the project option, with that
+        project's own config, env and executor, in a child of the given context.
+        """
+        from .project_ref import build_target_context, resolve_project_path, run_target
+
+        project_path = resolve_project_path(project, env, self.ctx.config)
+        loaded_project = await context.get_loaded_project(project_path, self.ctx.io)
+        child_context = context.for_project(
+            loaded_project.config, env.get_subprocess_env_vars()
+        )
+
+        task_spec = loaded_project.specs.get(ref_invocation[0])
+        task = task_spec.create_task(
+            invocation=ref_invocation,
+            ctx=build_target_context(loaded_project, task_spec, self.ctx),
+            capture_stdout=self.capture_stdout,
+        )
+        await run_target(
+            task,
+            child_context,
+            task_state,
+            ignore_fail=self.spec.options.ignore_fail,
+            start_error=lambda error: error,
+        )
+        self._save_captured_output(context, task, source_context=child_context)
+
+    def _save_captured_output(
+        self,
+        context: RunContext,
+        task: PoeTask,
+        source_context: RunContext | None = None,
+    ):
+        """
+        The referenced task's output is saved under its own invocation, in the
+        source_context if it ran in another project, so save it for this ref task too,
+        e.g. for a task that uses this one. If the referenced task saved no output, e.g.
+        because it failed to start and that was ignored, save empty output.
         """
         if self.capture_stdout is not True or context.dry:
             return
+        source = source_context or context
         context.save_task_output(
             self.invocation,
             (
-                context.get_task_output(task.invocation, collapse_whitespace=False)
-                if context.has_task_output(task.invocation)
+                source.get_task_output(task.invocation, collapse_whitespace=False)
+                if source.has_task_output(task.invocation)
                 else ""
             ).encode(),
         )
