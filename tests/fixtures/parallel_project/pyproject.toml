@@ -90,3 +90,24 @@ parallel = [
   "words-of-wisdom",
 ]
 
+
+[tool.poe.tasks.parallel_prefix_stderr]
+parallel = [
+  { cmd = "poe_test_echo \"out one\"" },
+  { cmd = "poe_test_echo_stderr \"err two\"" },
+]
+prefix_stderr = true
+prefix_max = 40
+
+[tool.poe.tasks.parallel_prefix_stderr_buffered]
+parallel = [
+  { cmd = "poe_test_echo_stderr \"buffered err\"" },
+]
+prefix_stderr = true
+output_mode = "buffer"
+prefix_max = 40
+
+[tool.poe.tasks.parallel_stderr_passthrough]
+parallel = [
+  { cmd = "poe_test_echo_stderr \"raw err\"" },
+]

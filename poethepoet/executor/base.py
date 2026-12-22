@@ -42,6 +42,10 @@ class PoeProcess:
         return self._process.stdout
 
     @property
+    def stderr(self) -> asyncio.StreamReader | None:
+        return self._process.stderr
+
+    @property
     def stdin(self) -> asyncio.StreamWriter | None:
         return self._process.stdin
 
@@ -301,6 +305,9 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
 
             if "PYTHONIOENCODING" not in popen_kwargs["env"]:
                 popen_kwargs["env"]["PYTHONIOENCODING"] = "utf-8"
+
+        if self.context.enable_stderr_streaming:
+            popen_kwargs["stderr"] = PIPE
 
         if self.working_dir is not None:
             popen_kwargs["cwd"] = self.working_dir

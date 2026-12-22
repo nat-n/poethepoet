@@ -11,6 +11,14 @@ def echo():
     print(" ".join(content), flush=True)
 
 
+def echo_stderr():
+    """
+    Like echo, but writes to stderr instead of stdout.
+    """
+    content = sys.argv[1:]
+    print(" ".join(content), file=sys.stderr, flush=True)
+
+
 def echo_lines():
     """
     Print each argument on its own line, for producing multi-line output (e.g.

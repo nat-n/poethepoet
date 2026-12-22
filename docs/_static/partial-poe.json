@@ -954,6 +954,11 @@
           "description": "Set the maximum width of the prefix. Longer prefixes will be truncated.",
           "type": "integer"
         },
+        "prefix_stderr": {
+          "default": false,
+          "description": "If true, stderr output from subtasks is captured and emitted with the\nconfigured prefix (with ``-err`` appended) instead of being written\ndirectly to the terminal. When disabled (the default), subtask stderr\npasses straight through, unprefixed, as before.",
+          "type": "boolean"
+        },
         "prefix_template": {
           "default": "{color_start}{prefix}{color_end} | ",
           "description": "Specifies a template for how the prefix is applied after truncating it to\nthe prefix_max length.",
@@ -1077,6 +1082,11 @@
           "default": 16,
           "description": "Set the maximum width of the prefix. Longer prefixes will be truncated.",
           "type": "integer"
+        },
+        "prefix_stderr": {
+          "default": false,
+          "description": "If true, stderr output from subtasks is captured and emitted with the\nconfigured prefix (with ``-err`` appended) instead of being written\ndirectly to the terminal. When disabled (the default), subtask stderr\npasses straight through, unprefixed, as before.",
+          "type": "boolean"
         },
         "prefix_template": {
           "default": "{color_start}{prefix}{color_end} | ",

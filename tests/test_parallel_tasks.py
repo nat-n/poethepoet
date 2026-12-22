@@ -1008,3 +1008,30 @@ def test_parallel_subtask_ref_to_task_with_deps_and_uses(temp_pyproject, run_poe
     assert result.code == 0, result.capture
     assert "dep-ran" in result.stdout
     assert "cfg=loaded" in result.stdout
+
+
+@pytest.mark.flaky(reruns=3, reruns_delay=1)
+def test_parallel_prefix_stderr(run_poe):
+    result = run_poe("parallel_prefix_stderr", project="parallel")
+
+    assert set(result.stdout.splitlines()) == {
+        "parallel_prefix_stderr[0] | out one",
+        "parallel_prefix_stderr[1]-err | err two",
+    }
+    assert result.stderr == ""
+
+
+@pytest.mark.flaky(reruns=3, reruns_delay=1)
+def test_parallel_prefix_stderr_buffered(run_poe):
+    result = run_poe("parallel_prefix_stderr_buffered", project="parallel")
+
+    assert result.stdout == "parallel_prefix_stderr_buffered[0]-err | buffered err\n"
+    assert result.stderr == ""
+
+
+@pytest.mark.flaky(reruns=3, reruns_delay=1)
+def test_parallel_stderr_passthrough_by_default(run_poe):
+    result = run_poe("parallel_stderr_passthrough", project="parallel")
+
+    assert result.stdout == ""
+    assert result.stderr == "raw err\n"

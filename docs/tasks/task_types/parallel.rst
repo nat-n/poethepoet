@@ -55,6 +55,9 @@ The following options are also accepted:
 **prefix_template** : ``str`` :ref:`📖<Customize output prefixing>`
   Specifies a template for how the prefix is applied after truncating it to the prefix_max length. The default prefix_template is ``{color_start}{prefix}{color_end} |``
 
+**prefix_stderr** : ``bool`` :ref:`📖<Prefixing stderr output>`
+  If true, stderr output from subtasks is captured and emitted with the configured prefix (with ``-err`` appended) instead of being written directly to the terminal. Default is false, in which case subtask stderr passes straight through, unprefixed.
+
 
 Continue on subtask failure
 ---------------------------
@@ -184,6 +187,7 @@ This behavior is customizable with the following options:
 - Setting the ``prefix`` changes the prefix content: default ``{name}``. The ``{index}`` tag is also available which indicates the index of the subtask within the parallel array.
 - Setting the ``prefix_max`` changes the maximum width of the prefix: default ``16``
 - Setting the ``prefix_template`` changes how the prefix is formatted: default ``{color_start}{prefix}{color_end} |``
+- Setting ``prefix_stderr`` to true also prefixes stderr output (see :ref:`Prefixing stderr output` below).
 
 For example:
 
@@ -211,3 +215,18 @@ Note that:
 .. hint::
 
   If :ref:`capture_stdout<Redirect task output to a file>` is set on a subtask then its output will of course be excluded.
+
+.. _Prefixing stderr output:
+
+Prefixing stderr output
+-----------------------
+
+By default, subtask stderr is written directly to the terminal, unprefixed, so it can interleave with other subtasks' output mid-line. Set ``prefix_stderr`` to true to capture stderr and emit it with the configured prefix (with ``-err`` appended), in both streaming and buffered modes:
+
+.. code-block:: toml
+
+  [tool.poe.tasks]
+  check.parallel = ["lint", "test"]
+  prefix_stderr = true
+
+renders lines such as ``lint | ...`` for stdout and ``lint-err | ...`` for stderr. Because stderr is then captured through a pipe, tools that detect a terminal with ``isatty()`` on stderr will behave as if stderr is not a TTY, and stderr output is merged into Poe's stdout stream rather than kept separate.

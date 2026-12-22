@@ -26,6 +26,7 @@ class ContextProtocol(Protocol):
     exec_cache: dict[str, Any]
     ui: PoeUi | None
     enable_output_streaming: bool
+    enable_stderr_streaming: bool
 
     def save_task_output(self, invocation: tuple[str, ...], captured_stdout: bytes): ...
 
@@ -59,6 +60,7 @@ class RunContext:
     poe_active: str | None
     multistage: bool = False  # FIXME: check if this is used anywhere!
     enable_output_streaming: bool = False
+    enable_stderr_streaming: bool = False
 
     def __init__(
         self,
@@ -169,6 +171,26 @@ class RunContext:
             yield True
         finally:
             self.enable_output_streaming = outer_value
+
+    @contextmanager
+    def stderr_streaming(self, enabled: bool = True):
+        """
+        When stderr streaming is enabled, subtask stderr is captured by the
+        executor (piped) instead of being inherited, so that the calling task
+        can process it as it arrives. Yields True if the mode was changed,
+        False otherwise.
+        """
+        if enabled == self.enable_stderr_streaming:
+            # Reentrant mode
+            yield False
+            return
+
+        outer_value = self.enable_stderr_streaming
+        self.enable_stderr_streaming = enabled
+        try:
+            yield True
+        finally:
+            self.enable_stderr_streaming = outer_value
 
     def _get_dependency_values(
         self,
@@ -322,6 +344,7 @@ class InitializationContext:
     exec_cache: dict[str, Any]
     ui: PoeUi | None = None
     enable_output_streaming: bool = False
+    enable_stderr_streaming: bool = False
 
     def __init__(self, config: PoeConfig):
         self._captured_stdout: dict[tuple[str, ...], str] = {}
