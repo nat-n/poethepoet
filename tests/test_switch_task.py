@@ -575,3 +575,44 @@ def test_switch_with_sequence_case_and_capture_stdout_on_other_case(
     assert result.code == 0
     assert result.stdout == ""
     assert (project_path / "out.txt").read_text() == "matched\n"
+
+
+def test_switch_warns_once_about_unset_var_in_cwd(temp_pyproject, run_poe):
+    """
+    The control and case tasks both inherit the switch's cwd, but an unset variable
+    in it is only reported once
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.sw]
+        control = "poe_test_echo one"
+        switch = [{ case = "one", cmd = "poe_test_pwd" }]
+        cwd = "${UNSET_DIR}"
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.capture == (
+        "Warning: Variable $UNSET_DIR referenced in the cwd option of task 'sw' "
+        "is not set\n"
+        "Poe <= poe_test_echo one\n"
+        "Poe => poe_test_pwd\n"
+    )
+    assert result.stdout == f"{project_path}\n"
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("capture_stdout", ["out.txt", ""], ids=["path", "empty"])
+def test_switch_control_task_may_not_set_capture_stdout(
+    temp_pyproject, run_poe, capture_stdout
+):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.sw]
+        control = {{ cmd = "poe_test_echo one", capture_stdout = "{capture_stdout}" }}
+        switch = [{{ case = "one", cmd = "poe_test_echo matched" }}]
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'sw'\n"
+        "     | Option 'capture_stdout' cannot be set on the control task of a switch "
+        "task, since its output selects the case to run\n"
+    ) in result.capture
+    assert result.stdout == ""

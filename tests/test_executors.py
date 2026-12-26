@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -295,3 +296,69 @@ def test_global_executor_config_rejects_wrong_value_type(temp_pyproject, run_poe
     assert "Option 'location' must have a value of type" in result.capture
     assert "Couldn't parse executor options" not in result.capture
     assert result.stdout == ""
+
+
+def _make_shell_script(bin_dir: Path, name: str, content: str) -> Path:
+    """
+    Create an executable posix shell script with the given content
+    """
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    executable = bin_dir / name
+    executable.write_text(f"#!/bin/sh\n{content}\n")
+    executable.chmod(0o755)
+    return executable
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Uses a posix shell script")
+def test_executables_resolve_from_task_path(run_poe, temp_pyproject, tmp_path):
+    """
+    Executables are resolved against the PATH of the task env, so a task can
+    shadow executables that are also available on poe's own PATH
+    """
+    shadow_bin = tmp_path / "shadow_bin"
+    _make_shell_script(shadow_bin, "poe_test_echo", 'echo shadowed "$@"')
+    _make_shell_script(
+        shadow_bin, "python", f'SHADOW_PYTHON=yes exec "{sys.executable}" "$@"'
+    )
+    project_path = temp_pyproject(f"""
+            [tool.poe]
+            executor = "simple"
+            env = {{ PATH = "{shadow_bin.as_posix()}:${{PATH}}" }}
+
+            [tool.poe.tasks.echo]
+            cmd = "poe_test_echo hi"
+
+            [tool.poe.tasks.which-python]
+            expr = "os.environ.get('SHADOW_PYTHON')"
+            imports = ["os"]
+        """)
+
+    result = run_poe("echo", cwd=project_path)
+    assert result.capture == "Poe => poe_test_echo hi\n"
+    assert result.stdout == "shadowed hi\n"
+    assert result.stderr == ""
+
+    result = run_poe("which-python", cwd=project_path)
+    assert result.stdout == "yes\n"
+    assert result.stderr == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows also searches poe's PATH")
+def test_executables_are_not_found_outside_a_replaced_task_path(
+    run_poe, temp_pyproject, tmp_path
+):
+    """
+    A task that replaces PATH must include the directory of the executables it runs,
+    since poe doesn't fall back to its own PATH
+    """
+    task_bin = tmp_path / "task_bin"
+    task_bin.mkdir()
+    project_path = temp_pyproject(f"""
+            [tool.poe.tasks.echo]
+            cmd = "poe_test_echo hi"
+            executor = "simple"
+            env = {{ PATH = "{task_bin.as_posix()}" }}
+        """)
+    result = run_poe("echo", cwd=project_path)
+    assert result.code == 1
+    assert "Error: executable 'poe_test_echo' could not be found" in result.capture

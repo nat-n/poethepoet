@@ -478,6 +478,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 ),
                 io=self._io,
             )
+        capture_file = None
         popen_kwargs["env"] = dict(
             (self.env.get_subprocess_env_vars() if env is None else env),
             POE_ACTIVE=self.__key__,
@@ -489,8 +490,15 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 if str(self.capture_stdout) in ("/dev/null", "NUL", "D:\\dev\\null"):
                     popen_kwargs["stdout"] = subprocess.DEVNULL
                 else:
-                    # ruff: noqa: SIM115, ASYNC230
-                    popen_kwargs["stdout"] = open(self.capture_stdout, "wb")
+                    try:
+                        # ruff: noqa: SIM115, ASYNC230
+                        capture_file = open(self.capture_stdout, "wb")
+                    except OSError as error:
+                        raise ExecutionError(
+                            f"Cannot open file {str(self.capture_stdout)!r} for "
+                            f"capture_stdout: {error.strerror}"
+                        ) from None
+                    popen_kwargs["stdout"] = capture_file
             else:
                 popen_kwargs["stdout"] = PIPE
 
@@ -503,10 +511,17 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         # TODO: exclude the subprocess from coverage more gracefully
         _stop_coverage()
 
-        if shell:
-            proc = await asyncio.create_subprocess_shell("".join(cmd), **popen_kwargs)
-        else:
-            proc = await asyncio.create_subprocess_exec(*cmd, **popen_kwargs)
+        try:
+            if shell:
+                proc = await asyncio.create_subprocess_shell(
+                    "".join(cmd), **popen_kwargs
+                )
+            else:
+                proc = await asyncio.create_subprocess_exec(*cmd, **popen_kwargs)
+        finally:
+            if capture_file is not None:
+                # The subprocess has its own handle on the file
+                capture_file.close()
 
         if input is not None:
             # TODO: Track the write task so we can cancel it if needed, and prevent GC
@@ -542,10 +557,12 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 )
 
     def _resolve_executable(self, executable: str):
+        # Resolve executables against the PATH that the subprocess will see
+        search_path = self.env.get("PATH")
         if self._should_resolve_python and executable == "python":
-            if python := shutil.which("python"):
+            if python := shutil.which("python", path=search_path):
                 yield python
-            elif python3 := shutil.which("python3"):
+            elif python3 := shutil.which("python3", path=search_path):
                 yield python3
             else:
                 self._io.print_debug(
@@ -562,7 +579,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         else:
             # Attempt to explicitly resolve the target executable, because we can't
             # count on the OS to do this consistently.
-            yield shutil.which(executable) or executable
+            yield shutil.which(executable, path=search_path) or executable
 
     @classmethod
     def get_executor_class(cls, key: str) -> type[PoeExecutor]:

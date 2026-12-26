@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import IO, Any
+from typing import IO, TYPE_CHECKING, Any
 
 from .styles import Style
+
+if TYPE_CHECKING:
+    from collections.abc import Hashable
 
 POE_DEBUG = os.environ.get("POE_DEBUG", "0") == "1"
 
@@ -42,6 +45,7 @@ class PoeIO:
     style: Style
     _baseline_verbosity: int
     _verbosity_offset: int | None
+    _issued_warnings: set[Hashable]
 
     _default_io: PoeIO | None = None
 
@@ -56,10 +60,18 @@ class PoeIO:
         verbosity_offset: int | None = None,
         ansi: bool | None = None,
         make_default: bool = True,
+        new_warning_scope: bool = False,
     ):
+        """
+        A child IO shares its parent's record of warnings printed with
+        print_warning_once, unless new_warning_scope is set.
+        """
         self.output = output or (parent.output if parent else sys.stdout)
         self.error_output = error or (parent.error_output if parent else sys.stderr)
         self.input = input or (parent.input if parent else sys.stdin)
+        self._issued_warnings = (
+            parent._issued_warnings if parent and not new_warning_scope else set()
+        )
         self.style = Style(
             ansi
             if ansi is not None
@@ -164,6 +176,22 @@ class PoeIO:
             if values:
                 message = message % values
             self.write_err(prefix + message)
+
+    def print_warning_once(
+        self,
+        key: Hashable,
+        message: str,
+        *values: Any,
+        message_verbosity: int = -1,
+    ):
+        """
+        Print a warning unless one with the same key was already printed in this
+        warning scope, which covers a task run including its subtasks.
+        """
+        if key in self._issued_warnings or not self._check_verbosity(message_verbosity):
+            return
+        self._issued_warnings.add(key)
+        self.print_warning(message, *values, message_verbosity=message_verbosity)
 
     def print_error(
         self,

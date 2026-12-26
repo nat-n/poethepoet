@@ -181,6 +181,45 @@ class TaskEnv(Mapping[str, str]):
             template = parse_template(template)
         return template.resolve(self)
 
+    def warn_unset_option_vars(
+        self, template: str | Template, *, option: str, task_name: str, io: PoeIO
+    ) -> Template:
+        """
+        Warn, once per run, about any variables that the template value of a task
+        option references that are not set, and return the parsed template. Declared
+        task args are exempt, since leaving an optional arg unset is deliberate.
+        """
+        if isinstance(template, str):
+            from ..exceptions import PoeException
+            from ..helpers.parse.core import ParseError
+
+            try:
+                template = parse_template(template)
+            except ParseError as error:
+                raise PoeException(
+                    f"Couldn't parse the {option} option of task {task_name!r}", error
+                ) from None
+        for var_name in template.iter_unset_params(self):
+            if var_name in self._arg_vars and var_name != "_extra_args":
+                continue
+            io.print_warning_once(
+                ("unset-option-var", option, task_name, var_name),
+                f"Variable ${var_name} referenced in the {option} option of task "
+                f"{task_name!r} is not set",
+            )
+        return template
+
+    def fill_option_template(
+        self, template: str, *, option: str, task_name: str, io: PoeIO
+    ) -> str:
+        """
+        Resolve the template value of a task option, warning about any variables it
+        references that are not set.
+        """
+        return self.warn_unset_option_vars(
+            template, option=option, task_name=task_name, io=io
+        ).resolve(self)
+
     def set(self, key: str, value: str):
         """
         Set environment variables
