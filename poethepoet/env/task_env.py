@@ -190,7 +190,15 @@ class TaskEnv(Mapping[str, str]):
         task args are exempt, since leaving an optional arg unset is deliberate.
         """
         if isinstance(template, str):
-            template = parse_template(template)
+            from ..exceptions import PoeException
+            from ..helpers.parse.core import ParseError
+
+            try:
+                template = parse_template(template)
+            except ParseError as error:
+                raise PoeException(
+                    f"Couldn't parse the {option} option of task {task_name!r}", error
+                ) from None
         for var_name in template.iter_unset_params(self):
             if var_name in self._arg_vars and var_name != "_extra_args":
                 continue

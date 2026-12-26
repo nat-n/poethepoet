@@ -909,3 +909,63 @@ def test_cmd_resolving_to_empty_command(run_poe_subproc, temp_pyproject, cmd, us
     )
     assert result.stdout == ""
     assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("task_def", "expected_error"),
+    [
+        (
+            'cmd = "poe_test_pwd"\ncwd = "${}"',
+            "Error: Couldn't parse the cwd option of task 't'\n"
+            "     | Bad substitution: ${}",
+        ),
+        (
+            'cmd = "poe_test_echo hi"\ncapture_stdout = "${X:?e}"',
+            "Error: Couldn't parse the capture_stdout option of task 't'\n"
+            "     | Bad substitution: Unsupported operator ':?'",
+        ),
+        (
+            'sequence = [{ cmd = "poe_test_pwd" }]\ncwd = "${X"',
+            "Error: Couldn't parse the cwd option of task 't'\n"
+            "     | Unexpected end of input, expected closing '}' after '${'",
+        ),
+    ],
+    ids=["cwd", "capture_stdout", "inherited_cwd"],
+)
+def test_invalid_template_in_option_is_reported(
+    run_poe, temp_pyproject, task_def, expected_error
+):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.t]
+        {task_def}
+        """)
+    result = run_poe("t", cwd=project_path)
+    assert result.code == 1
+    assert expected_error in result.capture
+    assert "Traceback" not in result.capture + result.stderr
+
+
+def test_capture_stdout_to_missing_directory_is_reported(run_poe, temp_pyproject):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.t]
+        cmd = "poe_test_echo hi"
+        capture_stdout = "missing/out.txt"
+        """)
+    result = run_poe("t", cwd=project_path)
+    assert result.code == 1
+    assert (
+        f"Error: Couldn't open {str(project_path / 'missing' / 'out.txt')!r} to "
+        "capture task output: "
+    ) in result.capture
+
+
+def test_project_path_with_dollar_is_not_expanded(run_poe, tmp_path):
+    project_path = tmp_path / "p$HOME"
+    project_path.mkdir()
+    project_path.joinpath("pyproject.toml").write_text(
+        '[tool.poe.tasks]\nt = "poe_test_pwd"\nseq = [{ cmd = "poe_test_pwd" }]\n'
+    )
+    result = run_poe("t", cwd=project_path)
+    assert result.stdout == f"{project_path}\n"
+    result = run_poe("seq", cwd=project_path)
+    assert result.stdout == f"{project_path}\n"

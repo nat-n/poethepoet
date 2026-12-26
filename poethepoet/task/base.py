@@ -824,7 +824,8 @@ class PoeTask(metaclass=MetaPoeTask):
                 )
             )
         else:
-            working_dir = Path(env.fill_template(cwd))
+            # Without a cwd option this is the config's own directory, not a template
+            working_dir = Path(cwd)
 
         if not working_dir.is_absolute():
             working_dir = self.ctx.config.project_dir.joinpath(working_dir).resolve()

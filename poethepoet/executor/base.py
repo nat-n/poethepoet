@@ -489,8 +489,14 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 if str(self.capture_stdout) in ("/dev/null", "NUL", "D:\\dev\\null"):
                     popen_kwargs["stdout"] = subprocess.DEVNULL
                 else:
-                    # ruff: noqa: SIM115, ASYNC230
-                    popen_kwargs["stdout"] = open(self.capture_stdout, "wb")
+                    try:
+                        # ruff: noqa: SIM115, ASYNC230
+                        popen_kwargs["stdout"] = open(self.capture_stdout, "wb")
+                    except OSError as error:
+                        raise ExecutionError(
+                            f"Couldn't open {str(self.capture_stdout)!r} to capture "
+                            f"task output: {error.strerror}"
+                        ) from None
             else:
                 popen_kwargs["stdout"] = PIPE
 
