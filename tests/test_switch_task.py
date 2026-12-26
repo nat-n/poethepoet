@@ -599,11 +599,14 @@ def test_switch_warns_once_about_unset_var_in_cwd(temp_pyproject, run_poe):
     assert result.stderr == ""
 
 
-def test_switch_control_task_may_not_set_capture_stdout(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
+@pytest.mark.parametrize("capture_stdout", ["out.txt", ""], ids=["path", "empty"])
+def test_switch_control_task_may_not_set_capture_stdout(
+    temp_pyproject, run_poe, capture_stdout
+):
+    project_path = temp_pyproject(f"""
         [tool.poe.tasks.sw]
-        control = { cmd = "poe_test_echo one", capture_stdout = "out.txt" }
-        switch = [{ case = "one", cmd = "poe_test_echo matched" }]
+        control = {{ cmd = "poe_test_echo one", capture_stdout = "{capture_stdout}" }}
+        switch = [{{ case = "one", cmd = "poe_test_echo matched" }}]
         """)
     result = run_poe("sw", cwd=project_path)
     assert result.code == 1

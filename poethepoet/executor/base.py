@@ -497,7 +497,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                         raise ExecutionError(
                             f"Cannot open file {str(self.capture_stdout)!r} for "
                             f"capture_stdout: {error.strerror}"
-                        ) from error
+                        ) from None
                     popen_kwargs["stdout"] = capture_file
             else:
                 popen_kwargs["stdout"] = PIPE

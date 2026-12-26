@@ -1,4 +1,6 @@
+import gc
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
@@ -402,8 +404,7 @@ def test_cmd_with_capture_stdout_warns_about_unset_var(
         capture_stdout = "${OUT_PREFIX}out.txt"
         """)
     result = run_poe(task, cwd=project_path, env=env)
-    assert result.capture.startswith(warning)
-    assert result.capture.endswith("Poe <= poe_test_echo hi\n")
+    assert result.capture == f"{warning}Poe <= poe_test_echo hi\n"
     assert result.stdout == ""
     assert result.stderr == ""
     assert project_path.joinpath(output_file).read_text() == "hi\n"
@@ -423,6 +424,58 @@ def test_cmd_warns_about_extra_args_in_cwd(run_poe, temp_pyproject):
         "Warning: Variable $_extra_args referenced in the cwd option of task 'xa' "
         "is not set\n"
     )
+
+
+@pytest.mark.parametrize(
+    "task_def",
+    ['expr = "1"', 'shell = "poe_test_echo hi"', 'script = "os:getcwd"'],
+    ids=["expr", "shell", "script"],
+)
+def test_unset_var_warnings_list_cwd_before_capture_stdout(
+    run_poe, temp_pyproject, task_def
+):
+    """
+    Every task type reports an unset variable in cwd before one in capture_stdout
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.t]
+        {task_def}
+        cwd = "${{UNSET_DIR}}"
+        capture_stdout = "${{UNSET_OUT}}out.txt"
+        """)
+    result = run_poe("t", cwd=project_path)
+    cwd_warning = (
+        "Warning: Variable $UNSET_DIR referenced in the cwd option of task 't' "
+        "is not set\n"
+    )
+    capture_warning = (
+        "Warning: Variable $UNSET_OUT referenced in the capture_stdout option of "
+        "task 't' is not set\n"
+    )
+    assert cwd_warning + capture_warning in result.capture
+
+
+def test_capture_stdout_file_is_closed_by_poe(run_poe, temp_pyproject):
+    """
+    Poe closes its own handle on the capture_stdout file once the task has started
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.capture]
+        cmd = "poe_test_echo hi"
+        capture_stdout = "out.txt"
+        """)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        result = run_poe("capture", cwd=project_path)
+        gc.collect()
+    assert result.code == 0
+    assert project_path.joinpath("out.txt").read_text() == "hi\n"
+    assert not [
+        warning
+        for warning in caught
+        if issubclass(warning.category, ResourceWarning)
+        and "out.txt" in str(warning.message)
+    ]
 
 
 def test_cmd_warns_about_unset_var_once_per_option(run_poe, temp_pyproject):
@@ -929,8 +982,14 @@ def test_cmd_resolving_to_empty_command(run_poe_subproc, temp_pyproject, cmd, us
             "Error: Couldn't parse the cwd option of task 't'\n"
             "     | Unexpected end of input, expected closing '}' after '${'",
         ),
+        (
+            'ref = "target"\ncapture_stdout = "${X"\n'
+            '[tool.poe.tasks.target]\ncmd = "poe_test_echo hi"',
+            "Error: Couldn't parse the capture_stdout option of task 't'\n"
+            "     | Unexpected end of input, expected closing '}' after '${'",
+        ),
     ],
-    ids=["cwd", "capture_stdout", "inherited_cwd"],
+    ids=["cwd", "capture_stdout", "inherited_cwd", "capture_stdout_via_ref"],
 )
 def test_invalid_template_in_option_is_reported(
     run_poe, temp_pyproject, task_def, expected_error
@@ -943,6 +1002,22 @@ def test_invalid_template_in_option_is_reported(
     assert result.code == 1
     assert expected_error in result.capture
     assert "Traceback" not in result.capture + result.stderr
+
+
+def test_include_script_cwd_is_expanded(run_poe, tmp_path):
+    """
+    Unlike the project dir, an include_script cwd may reference variables
+    """
+    tmp_path.joinpath("sub-a").mkdir()
+    tmp_path.joinpath("tasks.py").write_text(
+        'def get():\n    return {"tasks": {"where": "poe_test_pwd"}}\n'
+    )
+    tmp_path.joinpath("pyproject.toml").write_text(
+        "[tool.poe]\n"
+        'include_script = [{ script = "tasks:get", cwd = "sub${SUFFIX}" }]\n'
+    )
+    result = run_poe("where", cwd=tmp_path, env={"SUFFIX": "-a"})
+    assert result.stdout == f"{tmp_path / 'sub-a'}\n"
 
 
 def test_project_path_with_dollar_is_not_expanded(run_poe, tmp_path):
