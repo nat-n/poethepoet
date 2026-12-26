@@ -177,6 +177,15 @@ class SwitchTask(PoeTask):
             for _, case_task_spec in self.case_task_specs:
                 case_task_spec.validate(config, task_specs)
 
+                if self.options.capture_stdout and not case_task_spec.accepts_option(
+                    "capture_stdout", task_specs
+                ):
+                    raise ConfigValidationError(
+                        "Option 'capture_stdout' cannot be set on a switch task with a "
+                        "case that runs a sequence or parallel task: "
+                        f"{case_task_spec.name!r}"
+                    )
+
         def accepts_option(
             self,
             option_name: str,
@@ -202,7 +211,10 @@ class SwitchTask(PoeTask):
         not plain task defs. Reference `task_def_with_case` (registered
         by the orchestrator in build_schema). The `control` field is
         constrained to the task types the runtime accepts as a control
-        task, sourced from ``CONTROL_TASK_TYPES``.
+        task, sourced from ``CONTROL_TASK_TYPES``. ``capture_stdout`` is
+        forbidden alongside inline sequence or parallel cases, including those
+        of nested switches (the runtime also rejects cases that reference such
+        a task).
         """
         fragment = super().__schema_fragment__(ctx)
         fragment["properties"]["switch"]["items"] = {
@@ -231,6 +243,31 @@ class SwitchTask(PoeTask):
         if control_description:
             control_schema["description"] = control_description
         fragment["properties"]["control"] = control_schema
+        # Nested switches inherit capture_stdout, so this applies recursively
+        capturable_cases_ref = ctx.register(
+            "capturable_switch_cases",
+            {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "sequence": False,
+                        "parallel": False,
+                        "switch": {"$ref": "#/definitions/capturable_switch_cases"},
+                    },
+                    "additionalProperties": True,
+                },
+            },
+        )
+        fragment["if"] = {
+            "properties": {"capture_stdout": {"type": "string", "minLength": 1}},
+            "required": ["capture_stdout"],
+            "additionalProperties": True,
+        }
+        fragment["then"] = {
+            "properties": {"switch": {"$ref": capturable_cases_ref}},
+            "additionalProperties": True,
+        }
         return fragment
 
     spec: TaskSpec
