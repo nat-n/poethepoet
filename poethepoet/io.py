@@ -215,7 +215,18 @@ class PoeIO:
         )
 
     def write_out(self, message: str, *, end: str = "\n"):
-        print(message, end=end, file=self.output, flush=True)
+        _print(message, end=end, file=self.output)
 
     def write_err(self, message: str, *, end: str = "\n"):
-        print(message, end=end, file=self.error_output, flush=True)
+        _print(message, end=end, file=self.error_output)
+
+
+def _print(message: str, *, end: str, file: IO):
+    try:
+        print(message, end=end, file=file, flush=True)
+    except UnicodeEncodeError:
+        # The stream can't encode some characters, e.g. emoji in a task's help when
+        # output is redirected on Windows (cp1252), so write them as escapes instead.
+        encoding = getattr(file, "encoding", None) or "utf-8"
+        message = message.encode(encoding, "backslashreplace").decode(encoding)
+        print(message, end=end, file=file, flush=True)
