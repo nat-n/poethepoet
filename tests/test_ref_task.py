@@ -380,3 +380,28 @@ def test_ref_to_task_with_deps_fails_like_the_task_itself(
         assert result.stdout == "OK\n"
         if expected_error:
             assert expected_error in result.capture
+
+
+def test_ref_capture_stdout_warning_names_each_declaring_task(run_poe, temp_pyproject):
+    """
+    Two refs to the same target each warn about an unset variable in their own
+    capture_stdout option
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks]
+        target = "poe_test_echo hi"
+        first = { ref = "target", capture_stdout = "${OUT_PREFIX}first.txt" }
+        second = { ref = "target", capture_stdout = "${OUT_PREFIX}second.txt" }
+        both = ["first", "second"]
+        """)
+    result = run_poe("both", cwd=project_path)
+    assert result.capture == (
+        "Warning: Variable $OUT_PREFIX referenced in the capture_stdout option of "
+        "task 'first' is not set\n"
+        "Poe <= poe_test_echo hi\n"
+        "Warning: Variable $OUT_PREFIX referenced in the capture_stdout option of "
+        "task 'second' is not set\n"
+        "Poe <= poe_test_echo hi\n"
+    )
+    assert project_path.joinpath("first.txt").read_text() == "hi\n"
+    assert project_path.joinpath("second.txt").read_text() == "hi\n"

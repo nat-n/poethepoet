@@ -543,9 +543,11 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
 
     def _resolve_executable(self, executable: str):
         if self._should_resolve_python and executable == "python":
-            if python := shutil.which("python"):
+            # Search the PATH the task runs with, which may differ from poe's own
+            task_path = self.env.get("PATH")
+            if python := shutil.which("python", path=task_path):
                 yield python
-            elif python3 := shutil.which("python3"):
+            elif python3 := shutil.which("python3", path=task_path):
                 yield python3
             else:
                 self._io.print_debug(

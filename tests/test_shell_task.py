@@ -269,6 +269,35 @@ def test_interpreter_python_resolves_python3(run_poe, tmp_path):
     assert result.stderr == ""
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Relies on symlinking python")
+@pytest.mark.parametrize("host_python", ["python3", None], ids=["python3", "none"])
+def test_interpreter_python_resolves_from_task_path(
+    run_poe, temp_pyproject, tmp_path, host_python
+):
+    """
+    The python interpreter is looked up on the PATH the task runs with, before
+    falling back to what is on poe's own PATH
+    """
+    task_bin = tmp_path / "task_bin"
+    task_bin.mkdir()
+    task_bin.joinpath("python").symlink_to(sys.executable)
+    host_bin = tmp_path / "host_bin"
+    host_bin.mkdir()
+    if host_python:
+        host_bin.joinpath(host_python).symlink_to(sys.executable)
+
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.py]
+        interpreter = "python"
+        shell = "import sys; print(sys.executable)"
+        executor = "simple"
+        env = {{ PATH = "{task_bin.as_posix()}" }}
+        """)
+    result = run_poe("py", cwd=project_path, env={"PATH": str(host_bin)})
+    assert result.stdout == f"{task_bin / 'python'}\n"
+    assert result.stderr == ""
+
+
 def test_interpreter_python_is_unbuffered_when_output_is_streamed(
     run_poe, temp_pyproject
 ):
