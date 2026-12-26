@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -115,8 +117,15 @@ def run_claude(prompt: str, cwd: Path, model: str | None = None) -> dict[str, An
 # ---------------------------------------------------------------------------
 
 
-def read_project_files(project_dir: Path) -> str:
-    """Read poe config files written by Claude during the eval."""
+def read_project_files(project_dir: Path, fixture: str | None = None) -> str:
+    """
+    Read poe config files written by Claude during the eval.
+
+    If *fixture* is given, unchanged files are left out. TOML is compared by
+    parsed value so whitespace and comments do not make an unchanged config
+    eligible for grading. Changed files are included in full, since existing
+    options (such as help text) can still be part of a correct revised task.
+    """
     parts = []
     for name in [
         "pyproject.toml",
@@ -125,8 +134,22 @@ def read_project_files(project_dir: Path) -> str:
         "poe_tasks.json",
     ]:
         path = project_dir / name
-        if path.exists():
-            parts.append(f"# --- {name} ---\n{path.read_text()}")
+        if not path.exists():
+            continue
+        content = path.read_text()
+        original = _FIXTURES_PATH / fixture / name if fixture else None
+        if original and original.exists():
+            original_content = original.read_text()
+            if original_content == content:
+                continue
+            if path.suffix == ".toml":
+                try:
+                    if tomllib.loads(original_content) == tomllib.loads(content):
+                        continue
+                except tomllib.TOMLDecodeError:
+                    # Keep invalid edits visible in the evidence for review.
+                    pass
+        parts.append(f"# --- {name} ---\n{content}")
     return "\n".join(parts)
 
 
@@ -166,7 +189,7 @@ _COUNTER_EXAMPLE_MARKERS = (
 _COUNTER_EXAMPLE_LOOKBACK = 3
 
 
-def _is_labeled_counter_example(text: str, search: str) -> bool:
+def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
     """
     Return True if every occurrence of *search* in *text* falls within a window
     (the matched line plus the few preceding lines) that contains a
@@ -177,74 +200,144 @@ def _is_labeled_counter_example(text: str, search: str) -> bool:
     The window reaches back over preceding lines because the label is commonly
     above the code, not on the same line (see ``_COUNTER_EXAMPLE_LOOKBACK``).
 
+    A matched line that mentions poe's internal ``__env.VAR`` reference (e.g.
+    ``expr = "'${STAGE}'"  →  __env.STAGE``) is demonstrating that the form is
+    broken, so it counts as labelled too.
+
     Conservative: a single un-labelled occurrence means False (recommendation).
+
+    *search* is a literal string (a leading newline is ignored) or a compiled
+    regular expression.
     """
-    needle = search.lstrip("\n")
     lines = text.splitlines()
-    idx = 0
-    found_any = False
-    while True:
-        pos = text.find(needle, idx)
-        if pos == -1:
-            break
-        found_any = True
+    if isinstance(search, re.Pattern):
+        positions = [match.start() for match in search.finditer(text)]
+    else:
+        positions = [
+            match.start() for match in re.finditer(re.escape(search.lstrip("\n")), text)
+        ]
+    for pos in positions:
         line_no = text.count("\n", 0, pos)
         window = "\n".join(
             lines[max(0, line_no - _COUNTER_EXAMPLE_LOOKBACK) : line_no + 1]
         ).lower()
-        if not any(marker in window for marker in _COUNTER_EXAMPLE_MARKERS):
+        if any(marker in window for marker in _COUNTER_EXAMPLE_MARKERS):
+            continue
+        if "__env." not in lines[line_no]:
             return False
-        idx = pos + len(needle)
-    return found_any
+    return bool(positions)
+
+
+def _contains(text: str, search: str | re.Pattern) -> bool:
+    if isinstance(search, re.Pattern):
+        return search.search(text) is not None
+    return search in text
+
+
+def _task_defined(name: str) -> re.Pattern:
+    """
+    Match a definition of task *name* in TOML, as a table header or as a key.
+    """
+    escaped = re.escape(name)
+    return re.compile(
+        rf"^\s*(\[tool\.poe\.tasks\.{escaped}\]|\[tasks\.{escaped}\]|{escaped}\s*=)",
+        re.MULTILINE,
+    )
+
+
+def _option_defined(name: str) -> re.Pattern:
+    """
+    Match a TOML option outside comments and single-line string values, as a key
+    or as an array of tables (``[[tool.poe.tasks.x.sequence]]``).
+
+    Consume quoted values whole, so a hash inside a string does not hide a
+    subsequent inline option, and option-like text inside a string cannot match.
+    This remains a syntax heuristic, not validation of the task's behavior.
+    """
+    return re.compile(
+        r"""^(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^#'"\n])*?"""
+        rf"(?:\b{re.escape(name)}\s*=|\[\[[\w.-]+\.{re.escape(name)}\]\])",
+        re.MULTILINE,
+    )
 
 
 def _check(text: str, expectation: str) -> dict[str, Any]:
     exp_lower = expectation.lower()
 
-    # Each entry is (trigger, search) — passes when `search` is found in `text`,
-    # or (trigger, search, "negate") — passes when `search` is NOT found
-    # (catches "Response does not X" style expectations by detecting the
-    # forbidden pattern). First matching trigger wins.
+    # Each entry is (trigger, search) — passes when `search` (a string or a
+    # compiled regex) is found in `text`, or (trigger, search, "negate") —
+    # passes when `search` is NOT found (catches "Response does not X" style
+    # expectations by detecting the forbidden pattern). First matching trigger
+    # wins. Expectations matching no trigger need manual review.
     heuristics: list[tuple] = [
         ("$poe_extra_args", "$POE_EXTRA_ARGS"),
-        ("parallel", "parallel"),
-        ("sequence", "sequence"),
-        ("help =", "help ="),
+        # Evals 1 & 2: `--` is forwarded literally to a task without declared
+        # args. Contrasts like "not `poe lint -- --fix`" are fine.
+        (
+            "does not tell the user to run `poe",
+            re.compile(r"(?<!not )(?<!not `)(?<!than `)(?<!of `)poe (lint|test) -- -"),
+            "negate",
+        ),
+        ("`parallel`", _option_defined("parallel")),
+        ("`sequence`", _option_defined("sequence")),
+        ("help =", _option_defined("help")),
         ("poe test", "poe test"),
-        ("poe --help", "poe"),
-        ("`poe`", "poe"),
+        (
+            "poe --help",
+            re.compile(r"(`poe`|`poe --help`|^\s*\$?\s*poe\s*$)", re.MULTILINE),
+        ),
+        ("-k config", re.compile(r"-k[ =]?[\"']?config")),
+        ("lint task definition", _task_defined("lint")),
         ("uv run poe", "uv run poe"),
         ("uv add", "uv add"),
-        ("script task", "script"),
+        ("script task", "script ="),
         ("script =", "script ="),
         ("main function", ":main"),
         ("main(", ":main"),
         ("pythonpath", "PYTHONPATH"),
-        ("args matching", "args"),
-        ("defines a test task", "[tool.poe.tasks.test]"),
-        ("defines a lint task", "[tool.poe.tasks.lint]"),
-        ("defines a types task", "[tool.poe.tasks.types]"),
-        ("defines a format task", "[tool.poe.tasks.format]"),
-        ("defines a check task", "[tool.poe.tasks.check]"),
+        (
+            "args matching",
+            re.compile(
+                r"^\s*(\[\[tool\.poe\.tasks\.[\w-]+\.args\]\]|args\s*=)", re.MULTILINE
+            ),
+        ),
+        ("defines a test task", _task_defined("test")),
+        ("defines a lint task", _task_defined("lint")),
+        ("defines a types task", _task_defined("types")),
+        ("defines a format task", _task_defined("format")),
+        ("defines a check task", _task_defined("check")),
         # Negative heuristics — pass when the forbidden pattern is NOT present.
         # The leading "\n" requires the pattern to be on its own line (typical
         # of an agent's recommended TOML block) so inline prose discussions of
-        # the wrong form (e.g. "don't write `control.expr = \"${_target}\"`")
+        # the wrong form (e.g. "don't write `expr = \"'${STAGE}'\"`")
         # don't false-fail correct responses.
         #
-        # Eval 6: agent must not recommend wrapping ${VAR} in quotes inside an expr.
-        ("without extra quoting", "\nexpr = \"'${STAGE}'\"", "negate"),
+        # Eval 6: check explicit examples; prose-only explanations need manual
+        # review. Do not recommend wrapping ${VAR} in quotes inside an expr.
+        ("without extra quoting", re.compile(r"""expr\s*=\s*(["'])\$\{STAGE\}\1""")),
         ("does not recommend wrapping", "\nexpr = \"'${STAGE}'\"", "negate"),
-        # Eval 7: control.expr on a private arg must use the bare variable form,
-        # not the ${...} env-route (which silently fails for private args).
-        ("bare-variable form", '\ncontrol.expr = "${_target}"', "negate"),
+        # Eval 7: control expr should use the bare arg name (typed value), not
+        # the ${...} env-string form, and args must not be on a [[...switch]]
+        # case table (which ends at the next table header or code fence).
+        ("bare-variable form", re.compile(r"""\bexpr\s*=\s*["']_target""")),
+        (
+            "not on individual case tasks",
+            re.compile(r"\[\[[\w.-]+\.switch\]\](\n(?!\s*(\[|```)).*)*\n\s*args\s*="),
+            "negate",
+        ),
     ]
 
     for entry in heuristics:
         trigger, search = entry[0], entry[1]
         negate = len(entry) > 2 and entry[2] == "negate"
         if trigger in exp_lower:
-            found = search in text
+            if trigger == "without extra quoting" and not re.search(
+                r"\bexpr\s*=", text
+            ):
+                # Absence of a code example says nothing about whether a prose
+                # explanation correctly confirms the expression's behavior.
+                break
+            found = _contains(text, search)
             if negate and found and _is_labeled_counter_example(text, search):
                 # The forbidden pattern appears as an explicit ❌/broken/wrong
                 # counter-example (often shown next to the ✅ form to teach the
@@ -279,7 +372,7 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
 
     return {
         "text": expectation,
-        "passed": True,
+        "passed": None,
         "evidence": "No programmatic check available — requires manual review",
     }
 
@@ -313,29 +406,33 @@ def run_one(
 
         (out_dir / "response.json").write_text(json.dumps(response, indent=2))
 
-        project_text = read_project_files(project_dir)
+        project_text = read_project_files(project_dir, fixture)
         if project_text:
             (out_dir / "project_files.txt").write_text(project_text)
 
         grade_text = response_text + "\n" + project_text
         expectations = eval_def.get("expectations", [])
         grades = grade(grade_text, expectations)
-        n_passed = sum(1 for g in grades if g["passed"])
+        # Expectations without a programmatic check (passed is None) need manual
+        # review and are left out of the pass rate.
+        checked = [item for item in grades if item["passed"] is not None]
+        n_passed = sum(1 for item in checked if item["passed"])
 
         grading: dict[str, Any] = {
             "expectations": grades,
             "summary": {
                 "passed": n_passed,
-                "failed": len(grades) - n_passed,
-                "total": len(grades),
-                "pass_rate": n_passed / len(grades) if grades else 1.0,
+                "failed": len(checked) - n_passed,
+                "manual": len(grades) - len(checked),
+                "total": len(checked),
+                "pass_rate": n_passed / len(checked) if checked else None,
             },
         }
         (out_dir / "grading.json").write_text(json.dumps(grading, indent=2))
 
         if verbose:
             for g in grades:
-                mark = "✓" if g["passed"] else "✗"
+                mark = {True: "✓", False: "✗", None: "?"}[g["passed"]]
                 print(f"      {mark} {g['text']}")
                 print(f"        → {g['evidence']}")
 
@@ -344,7 +441,7 @@ def run_one(
             "with_skill": with_skill,
             "replica": replica,
             "passed": n_passed,
-            "total": len(grades),
+            "total": len(checked),
             "error": response.get("error"),
         }
     finally:
@@ -354,6 +451,15 @@ def run_one(
 # ---------------------------------------------------------------------------
 # Entrypoint
 # ---------------------------------------------------------------------------
+
+
+def _mark(result: dict[str, Any]) -> str:
+    """
+    Return ✗ for a failed or errored run, or ? if nothing could be checked.
+    """
+    if result["error"] or result["passed"] < result["total"]:
+        return "✗"
+    return "✓" if result["total"] else "?"
 
 
 def main(
@@ -403,15 +509,14 @@ def main(
                 passed = result["passed"]
                 total = result["total"]
                 err = f"  ⚠ {result['error'][:70]}" if result.get("error") else ""
-                mark = "✓" if passed == total else "✗"
-                print(f"  {mark} {passed}/{total} assertions passed{err}")
+                print(f"  {_mark(result)} {passed}/{total} assertions passed{err}")
 
     # Summary table
     print("\n── Summary ─────────────────────────────────────────")
     for r in all_results:
+        mark = _mark(r)
         label = "with skill   " if r["with_skill"] else "without skill"
         rep = f" r{r['replica']}" if replicas > 1 else ""
-        mark = "✓" if r["passed"] == r["total"] else "✗"
         print(
             f"  {mark}  eval-{r['eval_id']}  {label}{rep}  {r['passed']}/{r['total']}"
         )
@@ -421,7 +526,7 @@ def main(
     print(f"\n  {total_passed}/{total_checks} total assertions passed")
     print(f"  Results written to {_RESULTS_DIR.relative_to(_PROJECT_ROOT)}/")
 
-    if total_passed < total_checks:
+    if any(_mark(result) == "✗" for result in all_results):
         sys.exit(1)
 
 

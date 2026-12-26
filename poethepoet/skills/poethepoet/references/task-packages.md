@@ -4,9 +4,9 @@ Task packages let you define and share poe tasks as Python code, loaded via `inc
 
 This is a very powerful feature, because it means tasks can be generated dynamically with logic in python, and distributed for reuse as python packages.
 
-[`poethepoet-tasks`](https://github.com/nat-n/poethepoet-tasks) is python library library that provides the TaskCollection abstraction for declaring and organizing poe tasks in python, as well as an ready-made collection of tasks (test, lint, format, types, check) maintained by the poe author.
+[`poethepoet-tasks`](https://github.com/nat-n/poethepoet-tasks) is a python library that provides the TaskCollection abstraction for declaring and organizing poe tasks in python, as well as a ready-made collection of tasks (test, lint, format, types, check) maintained by the poe author.
 
-See [https://poethepoet.natn.io/guides/include_guide.html](this official guide) if you need a more in depth explanation.
+See [the packaged tasks guide](https://poethepoet.natn.io/guides/packaged_tasks.html) if you need a more in depth explanation.
 
 ---
 
@@ -27,15 +27,14 @@ uv add --dev poethepoet-tasks   # or: poetry add --group dev poethepoet-tasks
 include_script = "poethepoet_tasks:tasks"
 ```
 
-**Filter by tag** (exclusion takes precedence over inclusion):
+**Filter by tag** with `exclude_tags` and `include_tags` (exclusion takes precedence over inclusion):
 
 ```toml
-# Only ruff formatting, no black:
-include_script = "poethepoet_tasks.tasks:tasks(exclude_tags=['black'])"
-
-# Only the test task:
-include_script = "poethepoet_tasks.tasks:tasks(include_tags=['task-test'])"
+# Ruff only, no black (drops the black-based `style` task too):
+include_script = "poethepoet_tasks.tasks:tasks(exclude_tags=['black', 'task-style'])"
 ```
+
+The generated `check` task keeps a step unless its `task-<name>` tag is excluded, and poe rejects the whole config if that step was filtered out some other way. So exclude `task-style` along with `black`, as above, or exclude `check` itself: `tasks(include_tags=['task-test'], exclude_tags=['task-check'])` loads only the test task.
 
 **Override tool config via env:**
 
@@ -49,7 +48,7 @@ Pin to a specific version — available tasks can change between releases.
 
 You can see example how the provided tasks are defined [here](https://raw.githubusercontent.com/nat-n/poethepoet-tasks/refs/heads/main/src/poethepoet_tasks/tasks.py) which is also a good example of how to use TaskCollection.
 
-**Tip**: include_script just loads the referenced python function from the project environment and executed it, expecting to get back a JSON structure matching how tasks are usually defined. You can do the same if necessary to debug generated tasks.
+**Tip**: include_script just loads the referenced python function from the project environment and executes it, expecting to get back a JSON structure matching how tasks are usually defined. You can do the same if necessary to debug generated tasks. It also takes a list of strings or tables (`script`, `cwd`, `executor`), and is ignored in files loaded via `include`.
 
 ---
 
@@ -116,7 +115,7 @@ def greet(
 
 What poe infers automatically:
 
-- **Positional vs option**: parameters before `*` become positional args; after `*` become `--option` flags
+- **Positional vs option**: if the signature has a `*`, parameters before it become positional args and those after it `--option` flags; without a `*`, every parameter becomes a `--option` flag
 - **Type**: `str`, `int`, `float`, `bool` → correct arg type (bool → flag)
 - **Required vs optional**: no default → required; default provided → optional
 - **Help text**: parsed from the docstring (rst or google format)
@@ -185,18 +184,19 @@ tasks = (
 include_script = "my_tasks:tasks"  # one subprocess, not several
 ```
 
-**Precedence is first-registered-wins, per task name.** A task already in the collection outranks one added later by `.include()` (or a later `add`) — `include()` appends the other's tasks below what's already there. So to override a task from an included collection, register your version *first*, or `.remove()` then `.add()` on the imported collection:
+**Precedence is first-registered-wins, per task name**, and statically added tasks beat generated ones (`@tasks.generate`). A task already in the collection outranks one added later by `.include()` (or a later `add`) — `include()` appends the other's tasks below what's already there. So to override a task from an included collection, register your version *first*:
 
 ```python
-from poethepoet_tasks import tasks as base_tasks
+from poethepoet_tasks import TaskCollection
+from poethepoet_tasks.tasks import tasks as base_tasks  # the TaskCollection, not the function
 
-# Override `check` from the base collection before exposing it:
-base_tasks.remove("check")
-base_tasks.add(
+tasks = TaskCollection()
+tasks.add(
     task_name="check",
     task_config={"help": "Lint and types only", "sequence": ["lint", "types"]},
     tags=["lint", "types"],
 )
+tasks.include(base_tasks)  # base `check` is shadowed by ours
 ```
 
 `.include()` also merges `env` (existing keys win on conflict), `envfile` (appended, de-duplicated), and any task generators.
@@ -220,4 +220,4 @@ tasks.envfile.append(".secrets")
 
 ## Stylistic preferences
 
-- If a project has a `src` directory where python packages are defined, then you can add a `tasks/__init__.py` package there and expect poe to find it if referenced like `include_script = "tasks:tasks`.
+- If the project root has a `src` directory where python packages are defined, then you can add a `tasks/__init__.py` package there and expect poe to find it if referenced like `include_script = "tasks:tasks"`.

@@ -6,11 +6,11 @@ Before creating tasks, check the project type and existing config:
 
 ```bash
 # Identify project type
-grep -E "^\[tool\.(poetry|uv|poe)\]" pyproject.toml 2>/dev/null | head -5
+grep -oE "^\[+tool\.(poetry|uv|poe)[].]" pyproject.toml 2>/dev/null | sort -u
 ls poetry.lock uv.lock 2>/dev/null
 
 # Check for existing poe config
-grep -c "tool.poe" pyproject.toml 2>/dev/null
+grep -cE "^\[+tool\.poe[].]" pyproject.toml 2>/dev/null
 
 # Check for standalone task files
 ls poe_tasks.toml poe_tasks.yaml poe_tasks.yml poe_tasks.json 2>/dev/null
@@ -31,7 +31,7 @@ ls poe_tasks.toml poe_tasks.yaml poe_tasks.yml poe_tasks.json 2>/dev/null
 - **Existing project with `[tool.poe]` in pyproject.toml** → add to `pyproject.toml`
 - **Existing `poe_tasks.toml` or `poe_tasks.yaml`/`.yml`** → use that file
 - **New project with no poe config** → add `[tool.poe.tasks]` to `pyproject.toml`
-- **Complex task sets warranting separation** → create `poe_tasks.toml` (exclude from `[tool.poe]` in pyproject.toml)
+- **Complex task sets warranting separation** → create `poe_tasks.toml`, and set `include = "poe_tasks.toml"` under `[tool.poe]` in pyproject.toml, which must then hold any global options other than `env` and `envfile`. A standalone `poe_tasks.toml` works without this, but then poe doesn't detect uv or poetry, so set `executor = "uv"` (or `"poetry"`) in it
 
 For standalone task files, you don't need the `[tool.poe]` namespace:
 
@@ -70,7 +70,7 @@ Bash is the familiar tool, so it is tempting to write a `shell` task whenever a 
 | `if [ -z "$X" ]; then echo "X is required"; exit 1; fi`     | arg `required = true`                                                     |
 | `case "$X" in a\|b) ;; *) exit 1 ;; esac` to validate       | arg `choices = ["a", "b"]`                                                |
 | `case "$TARGET" in app) … ;; *) … ;; esac` to pick steps     | `switch` with `control.expr = "TARGET"`; a case can be a `sequence`       |
-| `[ -n "$TAG" ] && ARGS="--tag $TAG"`                        | `${TAG:+--tag ${TAG}}` in the `cmd`                                       |
+| `[ -n "$TAG" ] && ARGS="--tag $TAG"`                        | `${TAG:+--tag "${TAG}"}` in the `cmd`                                     |
 | `NAME="$(some-command)"`                                    | `uses = { _name = "_some-task" }`                                         |
 | `eval "$(creds-command)"`, `source .env`                    | `uses_env = "_creds-task"`, `envfile = ".env"`                            |
 | `step-one && step-two`                                      | `sequence = ["step-one", "step-two"]`                                     |
@@ -138,13 +138,7 @@ cmd = "ruff check ."
 help = "Run linter"
 ```
 
-With auto-fix support:
-
-```toml
-[tool.poe.tasks.lint]
-cmd = "ruff check . $POE_EXTRA_ARGS"
-help = "Run linter (pass --fix to auto-fix)"
-```
+Extra args are forwarded here too, so `poe lint --fix` auto-fixes.
 
 ### Type checking
 
@@ -296,14 +290,14 @@ Now users get a fully documented CLI:
 ```bash
 poe process data.csv                          # defaults
 poe process data.csv --output-dir results -v  # with options
-poe process --help                            # auto-generated help
+poe --help process                            # auto-generated help
 ```
 
 Key points:
 
 - Arg names use `_` prefix (private) — private args are **not** set as environment variables, so their values don't leak to subprocesses or shell tasks. The CLI flags drop the underscore: `--output-dir`, `--verbose`
 - The explicit call expression `main(_input_file, _output_dir, _verbose, _format)` is required because the `_`-prefixed poe arg names don't match the Python parameter names; passing positionally bridges this gap
-- `env.PYTHONPATH = "${POE_ROOT}/scripts"` adds `scripts/` to the path so `process` is importable directly. Alternatively, use `"${POE_ROOT}"` and reference as `scripts.process:main` — this requires `scripts/__init__.py`
+- `env.PYTHONPATH = "${POE_ROOT}/scripts"` makes `process` importable directly. It's needed if the script imports its siblings (`import helper`) or the directory name isn't a valid Python identifier (e.g. `data-scripts/`), otherwise `scripts.process:main` works without it (see below)
 
 ### Simple script task (no args)
 
@@ -326,7 +320,7 @@ Advantages over `shell`:
 - Testable
 - Cross-platform by default
 
-Make the module importable by ensuring `scripts/__init__.py` exists or configuring `PYTHONPATH`.
+Script tasks can import from the directory they run in, which is the project root by default, so `scripts.generate:main` needs no `scripts/__init__.py` or `PYTHONPATH`. If the task sets `cwd`, add `env.PYTHONPATH = "${POE_ROOT}"`. A `src/` directory at the project root is always importable.
 
 ---
 
