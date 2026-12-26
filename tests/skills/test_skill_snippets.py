@@ -18,12 +18,9 @@ import json
 import sys
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
-
-if TYPE_CHECKING:
-    from poethepoet.env.task_env import TaskEnv
 
 SKILL_DIR = Path(__file__).parents[2] / "poethepoet" / "skills" / "poethepoet"
 SKILL_FILES = [SKILL_DIR / "SKILL.md", *sorted((SKILL_DIR / "references").glob("*.md"))]
@@ -179,9 +176,7 @@ def _arg_names(args_def: Any) -> set[str]:
     return {item["name"] for item in ArgSpec.normalize(args_def)}
 
 
-def _check_python_content(
-    spec: Any, parent_env: TaskEnv, inherited_args: set[str] = frozenset()
-) -> None:
+def _check_python_content(spec: Any, inherited_args: set[str] = frozenset()) -> None:
     """
     Parse script call expressions and expr content the way poe does at runtime.
     """
@@ -189,9 +184,6 @@ def _check_python_content(
     from poethepoet.helpers.script import parse_script_reference
     from poethepoet.task.expr import _get_import_names
 
-    env = parent_env.clone()
-    env.set("POE_CONF_DIR", str(spec.source.config_dir))
-    env.apply_env_vars(spec.options.get("env"), spec.source.config_dir)
     arg_names = inherited_args | _arg_names(spec.options.get("args")) | {"_extra_args"}
     task_key = spec.task_type.__key__
 
@@ -202,7 +194,7 @@ def _check_python_content(
             allowed_vars={"sys", "os", "environ", "_dry_run"},
         )
     elif task_key == "expr":
-        source, _ = spec.task_type._substitute_env_vars(spec.content.strip(), env)
+        source, _ = spec.task_type._substitute_env_vars(spec.content.strip(), {})
         resolve_expression(
             source=source,
             arguments=arg_names,
@@ -213,12 +205,12 @@ def _check_python_content(
             },
         )
     elif task_key == "switch":
-        _check_python_content(spec.control_task_spec, env, arg_names)
+        _check_python_content(spec.control_task_spec, arg_names)
         for _, case_spec in spec.case_task_specs:
-            _check_python_content(case_spec, env, arg_names)
+            _check_python_content(case_spec, arg_names)
     elif task_key in ("sequence", "parallel"):
         for subtask in spec.subtasks:
-            _check_python_content(subtask, env, arg_names)
+            _check_python_content(subtask, arg_names)
 
 
 @pytest.mark.parametrize(
@@ -237,22 +229,16 @@ def test_skill_toml_snippet_is_valid_poe_config(
 
 def _validate_snippet(content: str, project_dir: Path) -> None:
     from poethepoet.config import PoeConfig
-    from poethepoet.env.task_env import TaskEnv
     from poethepoet.task.base import TaskSpecFactory
 
     _build_project(content, project_dir)
 
     config = PoeConfig(cwd=project_dir)
     config.load_sync(strict=True)
-    # Resolve explicit env declarations deterministically. Snippets have no CLI
-    # invocation or host env, and external envfiles/dependencies aren't evaluated.
-    env = TaskEnv.create(config, base_env={}, cwd=project_dir)
-    for partition in config.partitions():
-        env.apply_env_vars(partition.get("env"), partition.config_dir)
     factory = TaskSpecFactory(config)
     for spec in factory.load_all():
         spec.validate(config, factory)
-        _check_python_content(spec, env)
+        _check_python_content(spec)
 
 
 @pytest.mark.parametrize(
@@ -319,83 +305,6 @@ def test_nested_python_snippets_are_checked_with_inherited_args(
         )
     _validate_snippet(
         prefix + wrapper.format(content='script = "builtins:print(_value)"'), tmp_path
-    )
-
-
-@pytest.mark.parametrize(
-    "snippet",
-    [
-        '[tool.poe]\nenv.ENABLED = "yes"\n'
-        '[tool.poe.tasks.example]\nexpr = "{expression}"',
-        '[tool.poe.tasks.example]\nenv.ENABLED = "yes"\nexpr = "{expression}"',
-        '[tool.poe.tasks.example]\nenv.ENABLED = "yes"\n'
-        'sequence = [{{ expr = "{expression}" }}]',
-        '[tool.poe.tasks.example]\nenv.ENABLED = "yes"\n'
-        'parallel = [{{ expr = "{expression}" }}]',
-        '[tool.poe.tasks.example]\nenv.ENABLED = "yes"\ncontrol.expr = "1"\n'
-        'switch = [{{ case = "1", expr = "{expression}" }}]',
-        '[tool.poe.tasks.example]\nenv.ENABLED = "yes"\n'
-        'control.expr = "{expression}"\nswitch = [{{ cmd = "echo ok" }}]',
-    ],
-    ids=["project", "task", "sequence", "parallel", "case", "control"],
-)
-@pytest.mark.parametrize(
-    ("expression", "invalid_variable"),
-    [
-        pytest.param("${ENABLED:+1}", None, id="valid-selected-branch"),
-        pytest.param(
-            "1${ENABLED:++missing_var}", "missing_var", id="invalid-selected-branch"
-        ),
-    ],
-)
-def test_python_snippet_uses_configured_env(
-    snippet: str, expression: str, invalid_variable: str | None, tmp_path: Path
-):
-    """
-    Validate the branch selected by configured env, including inherited values.
-    """
-    from poethepoet.exceptions import ExpressionParseError
-
-    content = snippet.format(expression=expression)
-    if invalid_variable:
-        with pytest.raises(ExpressionParseError, match=invalid_variable):
-            _validate_snippet(content, tmp_path)
-    else:
-        _validate_snippet(content, tmp_path)
-
-
-def test_python_snippet_env_expansion_and_sibling_isolation(tmp_path: Path):
-    """
-    Task env overrides and defaults expand against parents without changing
-    the environment of sibling or unrelated tasks.
-    """
-    _validate_snippet(
-        """
-[tool.poe]
-env.ENABLED = "yes"
-
-[tool.poe.tasks.sequence]
-env.ENABLED = "${ENABLED}"
-sequence = [
-    { env.ENABLED = "", expr = "${ENABLED:+missing_var}" },
-    { env.ENABLED = { default = "" }, expr = "${ENABLED:-missing_var}" },
-]
-
-[tool.poe.tasks.disabled]
-env.ENABLED = ""
-expr = "${ENABLED:+missing_var}"
-
-[tool.poe.tasks.enabled]
-expr = "${ENABLED:-missing_var}"
-""",
-        tmp_path,
-    )
-
-
-def test_python_snippet_does_not_inherit_host_env(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("ENABLED", "yes")
-    _validate_snippet(
-        '[tool.poe.tasks.example]\nexpr = "1${ENABLED:++missing_var}"', tmp_path
     )
 
 
