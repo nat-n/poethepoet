@@ -1,0 +1,4 @@
+# expected_error: Option 'capture_stdout' cannot be set on the control task of a switch task
+[tool.poe.tasks.bad]
+control = { cmd = "echo one", capture_stdout = "out.log" }
+switch = [{ case = "one", cmd = "echo matched" }]

@@ -597,3 +597,19 @@ def test_switch_warns_once_about_unset_var_in_cwd(temp_pyproject, run_poe):
     )
     assert result.stdout == f"{project_path}\n"
     assert result.stderr == ""
+
+
+def test_switch_control_task_may_not_set_capture_stdout(temp_pyproject, run_poe):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.sw]
+        control = { cmd = "poe_test_echo one", capture_stdout = "out.txt" }
+        switch = [{ case = "one", cmd = "poe_test_echo matched" }]
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'sw'\n"
+        "     | Option 'capture_stdout' cannot be set on the control task of a switch "
+        "task, since its output selects the case to run\n"
+    ) in result.capture
+    assert result.stdout == ""
