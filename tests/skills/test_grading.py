@@ -14,6 +14,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 
 from run_evals import _check, _is_labeled_counter_example, grade, read_project_files
@@ -97,20 +99,25 @@ def test_result_annotation_marks_counter_example():
 
 
 def test_result_annotation_with_a_value_is_not_exempt():
-    """A quoted form shown producing the value is a recommendation."""
+    """
+    A quoted form shown producing the value is a recommendation.
+    """
     text = "Quote it:\n```\nexpr = \"'${STAGE}'\"    →  prod\n```\n"
     assert _is_labeled_counter_example(text, FORBIDDEN) is False
 
 
 def test_eval_6_requires_the_unquoted_form():
-    """An answer that never shows ``expr = "${STAGE}"`` doesn't confirm it."""
+    """
+    An answer that never shows ``expr = "${STAGE}"`` doesn't confirm it.
+    """
     response = "You don't need any quotes, poe handles it for you.\n"
     results = grade(response, _expectations(6))
     assert results[1]["passed"] is False
 
 
 def _expectations(eval_id: int) -> list[str]:
-    evals = json.loads((Path(__file__).parent / "evals.json").read_text())["evals"]
+    evals_path = Path(__file__).parent / "evals.json"
+    evals = json.loads(evals_path.read_text(encoding="utf-8"))["evals"]
     return next(item["expectations"] for item in evals if item["id"] == eval_id)
 
 
@@ -130,6 +137,33 @@ def test_refusal_does_not_pass_checked_expectations():
             eval_id,
             results,
         )
+
+
+SWITCH = (
+    'control.expr = "_target"\n'
+    'args = ["_target"]\n'
+    "\n"
+    "[[tool.poe.tasks.deploy.switch]]\n"
+    'case = "dev"\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("eval_id", "response", "expected"),
+    [
+        (1, "`poe`, then `poe test -k 'config'`", [True, True, True, True]),
+        (1, "`poe`, then `poe test -- -k config`", [True, True, True, False]),
+        (2, "`poe lint --fix` (not `poe lint -- --fix`)", [False, None, False, True]),
+        (6, "\nexpr = \"'${STAGE}'\"  # the string __env.STAGE", [None, False, True]),
+        (7, "", [False, True]),
+        (7, f'Not `expr = "${{_target}}"`:\n{SWITCH}', [True, True]),
+        (7, f'{SWITCH}sequence = ["a"]\nargs = ["_target"]', [True, False]),
+        (7, f'{SWITCH}```\nOn the switch:\n```\nargs = ["_target"]', [True, True]),
+    ],
+)
+def test_grading_of_answers(eval_id: int, response: str, expected: list[bool | None]):
+    results = grade(response, _expectations(eval_id))
+    assert [result["passed"] for result in results] == expected
 
 
 def test_unmatched_expectation_needs_manual_review():

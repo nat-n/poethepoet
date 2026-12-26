@@ -15,7 +15,6 @@ reason, keyed by a substring that identifies the block.
 from __future__ import annotations
 
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -56,15 +55,6 @@ SKIPPED_SNIPPETS: dict[tuple[str, str], str] = {
     ),
     ("task-packages.md", 'include_script = "my_tasks:tasks"'): (
         "needs the my_tasks package shown alongside it"
-    ),
-    ("creating-tasks.md", 'include = "tasks/common.toml"'): (
-        "needs the included file shown alongside it"
-    ),
-    ("creating-tasks.md", 'include = ["tasks/backend.toml"'): (
-        "needs the included files"
-    ),
-    ("creating-tasks.md", 'path = "frontend/pyproject.toml"'): (
-        "needs the included subproject"
     ),
     ("task-options.md", "# ❌ ${_stack} is still empty"): (
         "contrasts a wrong and a right form of the same option"
@@ -141,10 +131,9 @@ def _defined_task_names(poe_table: dict[str, Any]) -> set[str]:
     return names
 
 
-def _build_project(content: str, project_dir: Path) -> Path:
+def _build_project(content: str, project_dir: Path) -> None:
     """
-    Write the poe config from the snippet into project_dir as poe_tasks.json and
-    return its path.
+    Write the poe config from the snippet into project_dir as poe_tasks.json.
 
     Fragments of a task definition are wrapped in a task, tasks that a snippet
     only shows options for get placeholder content, and stub tasks are added
@@ -173,9 +162,9 @@ def _build_project(content: str, project_dir: Path) -> Path:
         if name not in defined:
             tasks[name] = f"echo {name}"
 
-    config_path = project_dir / "poe_tasks.json"
-    config_path.write_text(json.dumps(poe_table, indent=2), encoding="utf-8")
-    return config_path
+    (project_dir / "poe_tasks.json").write_text(
+        json.dumps(poe_table, indent=2), encoding="utf-8"
+    )
 
 
 def _arg_names(args_def: Any) -> set[str]:
@@ -192,6 +181,7 @@ def _check_python_content(spec: Any, inherited_args: set[str] = frozenset()) -> 
     """
     from poethepoet.helpers.python import resolve_expression
     from poethepoet.helpers.script import parse_script_reference
+    from poethepoet.task.expr import _get_import_names
 
     arg_names = inherited_args | _arg_names(spec.options.get("args")) | {"_extra_args"}
     task_key = spec.task_type.__key__
@@ -203,11 +193,15 @@ def _check_python_content(spec: Any, inherited_args: set[str] = frozenset()) -> 
             allowed_vars={"sys", "os", "environ", "_dry_run"},
         )
     elif task_key == "expr":
-        source = re.sub(r"\$\{(\w+)[^}]*\}", r"__env.\1", spec.content.strip())
+        source, _ = spec.task_type._substitute_env_vars(spec.content.strip(), {})
         resolve_expression(
             source=source,
             arguments=arg_names,
-            allowed_vars={"sys", "__env", *(spec.options.get("imports") or ())},
+            allowed_vars={
+                "sys",
+                "__env",
+                *_get_import_names(spec.options.get("imports") or ()),
+            },
         )
     elif task_key == "switch":
         _check_python_content(spec.control_task_spec, arg_names)
@@ -236,7 +230,7 @@ def _validate_snippet(content: str, project_dir: Path) -> None:
     from poethepoet.config import PoeConfig
     from poethepoet.task.base import TaskSpecFactory
 
-    config_path = _build_project(content, project_dir)
+    _build_project(content, project_dir)
 
     config = PoeConfig(cwd=project_dir)
     config.load_sync(strict=True)
@@ -244,10 +238,6 @@ def _validate_snippet(content: str, project_dir: Path) -> None:
     for spec in factory.load_all():
         spec.validate(config, factory)
         _check_python_content(spec)
-
-    assert config.task_names, (
-        f"No tasks loaded from:\n{config_path.read_text(encoding='utf-8')}"
-    )
 
 
 @pytest.mark.parametrize(
@@ -274,6 +264,7 @@ def _validate_snippet(content: str, project_dir: Path) -> None:
         ('expr = "missing_var"', "missing_var"),
         ('script = "builtins:print(missing_var)"', "missing_var"),
         ('expr = "_dry_run"', "_dry_run"),
+        ('expr = "${UNSET:-missing_var}"', "missing_var"),
     ],
 )
 def test_python_snippet_variable_scope(

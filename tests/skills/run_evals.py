@@ -177,11 +177,6 @@ _COUNTER_EXAMPLE_MARKERS = (
 # ``[tool.poe.tasks.x]`` header which in turn sits above the value.
 _COUNTER_EXAMPLE_LOOKBACK = 3
 
-# A line that shows the forbidden form evaluating to poe's internal
-# ``__env.VAR`` reference (e.g. ``expr = "'${STAGE}'"  →  __env.STAGE``) is
-# demonstrating that the form is broken, so it counts as labelled too.
-_BROKEN_RESULT_PATTERN = re.compile(r"(→|->|=>|gives|yields|returns)\s*[`'\"]*__env\.")
-
 
 def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
     """
@@ -194,8 +189,9 @@ def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
     The window reaches back over preceding lines because the label is commonly
     above the code, not on the same line (see ``_COUNTER_EXAMPLE_LOOKBACK``).
 
-    A matched line that shows the form's result as the literal ``__env.VAR``
-    reference also counts as labelled (see ``_BROKEN_RESULT_PATTERN``).
+    A matched line that mentions poe's internal ``__env.VAR`` reference (e.g.
+    ``expr = "'${STAGE}'"  →  __env.STAGE``) is demonstrating that the form is
+    broken, so it counts as labelled too.
 
     Conservative: a single un-labelled occurrence means False (recommendation).
 
@@ -216,7 +212,7 @@ def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
         ).lower()
         if any(marker in window for marker in _COUNTER_EXAMPLE_MARKERS):
             continue
-        if not _BROKEN_RESULT_PATTERN.search(lines[line_no]):
+        if "__env." not in lines[line_no]:
             return False
     return bool(positions)
 
@@ -248,15 +244,22 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
     # wins. Expectations matching no trigger need manual review.
     heuristics: list[tuple] = [
         ("$poe_extra_args", "$POE_EXTRA_ARGS"),
+        # Evals 1 & 2: `--` is forwarded literally to a task without declared
+        # args. Contrasts like "not `poe lint -- --fix`" are fine.
+        (
+            "does not tell the user to run `poe",
+            re.compile(r"(?<!not )(?<!not `)(?<!than `)(?<!of `)poe (lint|test) -- -"),
+            "negate",
+        ),
         ("`parallel`", re.compile(r"\bparallel\s*=")),
         ("`sequence`", re.compile(r"\bsequence\s*=")),
-        ("help =", "help ="),
+        ("help =", re.compile(r"\bhelp\s*=")),
         ("poe test", "poe test"),
         (
             "poe --help",
             re.compile(r"(`poe`|`poe --help`|^\s*\$?\s*poe\s*$)", re.MULTILINE),
         ),
-        ("-k config", "-k config"),
+        ("-k config", re.compile(r"-k[ =]?[\"']?config")),
         ("lint task definition", _task_defined("lint")),
         ("uv run poe", "uv run poe"),
         ("uv add", "uv add"),
@@ -279,25 +282,20 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
         # Negative heuristics — pass when the forbidden pattern is NOT present.
         # The leading "\n" requires the pattern to be on its own line (typical
         # of an agent's recommended TOML block) so inline prose discussions of
-        # the wrong form (e.g. "don't write `control.expr = \"${_target}\"`")
+        # the wrong form (e.g. "don't write `expr = \"'${STAGE}'\"`")
         # don't false-fail correct responses.
         #
-        # Eval 2: `--` is forwarded literally to a task without declared args.
-        ("poe lint -- --fix", "poe lint -- --fix", "negate"),
         # Eval 6: agent must show the unquoted form, and must not recommend
         # wrapping ${VAR} in quotes inside an expr.
         ("without extra quoting", re.compile(r'expr\s*=\s*"\$\{STAGE\}"')),
         ("does not recommend wrapping", "\nexpr = \"'${STAGE}'\"", "negate"),
         # Eval 7: control expr should use the bare arg name (typed value), not
-        # the ${...} env-string form; matches dotted and inline-table forms.
-        (
-            "bare-variable form",
-            re.compile(r'\bexpr\s*=\s*"\$\{_target\}"'),
-            "negate",
-        ),
+        # the ${...} env-string form, and args must not be on a [[...switch]]
+        # case table (which ends at the next table header or code fence).
+        ("bare-variable form", re.compile(r"""\bexpr\s*=\s*["']_target""")),
         (
             "not on individual case tasks",
-            re.compile(r"\[\[[\w.-]+\.switch\]\][^\[]*?\n\s*args\s*="),
+            re.compile(r"\[\[[\w.-]+\.switch\]\](\n(?!\s*(\[|```)).*)*\n\s*args\s*="),
             "negate",
         ),
     ]
@@ -394,7 +392,7 @@ def run_one(
                 "failed": len(checked) - n_passed,
                 "manual": len(grades) - len(checked),
                 "total": len(checked),
-                "pass_rate": n_passed / len(checked) if checked else 1.0,
+                "pass_rate": n_passed / len(checked) if checked else None,
             },
         }
         (out_dir / "grading.json").write_text(json.dumps(grading, indent=2))
@@ -420,6 +418,15 @@ def run_one(
 # ---------------------------------------------------------------------------
 # Entrypoint
 # ---------------------------------------------------------------------------
+
+
+def _mark(result: dict[str, Any]) -> str:
+    """
+    Return ✗ for a failed or errored run, or ? if nothing could be checked.
+    """
+    if result["error"] or result["passed"] < result["total"]:
+        return "✗"
+    return "✓" if result["total"] else "?"
 
 
 def main(
@@ -469,15 +476,14 @@ def main(
                 passed = result["passed"]
                 total = result["total"]
                 err = f"  ⚠ {result['error'][:70]}" if result.get("error") else ""
-                mark = "✓" if passed == total else "✗"
-                print(f"  {mark} {passed}/{total} assertions passed{err}")
+                print(f"  {_mark(result)} {passed}/{total} assertions passed{err}")
 
     # Summary table
     print("\n── Summary ─────────────────────────────────────────")
     for r in all_results:
+        mark = _mark(r)
         label = "with skill   " if r["with_skill"] else "without skill"
         rep = f" r{r['replica']}" if replicas > 1 else ""
-        mark = "✓" if r["passed"] == r["total"] else "✗"
         print(
             f"  {mark}  eval-{r['eval_id']}  {label}{rep}  {r['passed']}/{r['total']}"
         )
@@ -487,7 +493,7 @@ def main(
     print(f"\n  {total_passed}/{total_checks} total assertions passed")
     print(f"  Results written to {_RESULTS_DIR.relative_to(_PROJECT_ROOT)}/")
 
-    if total_passed < total_checks:
+    if any(_mark(result) == "✗" for result in all_results):
         sys.exit(1)
 
 

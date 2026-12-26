@@ -6,5 +6,4 @@ version = "0.1.0"
 dev-dependencies = ["pytest", "ruff"]
 
 [tool.poe.tasks.test]
-help = "Run the test suite"
-cmd  = "pytest"
+cmd = "pytest"

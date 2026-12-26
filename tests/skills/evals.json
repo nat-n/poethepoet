@@ -10,7 +10,8 @@
       "expectations": [
         "Response mentions running `poe` or `poe --help` to discover available tasks",
         "Response recommends using `poe test` rather than calling pytest directly",
-        "Response shows how to pass `-k config` as an extra argument"
+        "Response shows how to pass `-k config` as an extra argument",
+        "Response does not tell the user to run `poe test -- -k config`"
       ]
     },
     {
