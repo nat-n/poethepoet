@@ -120,7 +120,7 @@ def _delete_path(
         is_dir = False
     elif path.exists():
         if _get_path_id(path) in protected_paths:
-            safe_print(f"Error: Refusing to delete '{path}'", file=sys.stderr)
+            print(f"Error: Refusing to delete '{path}'", file=sys.stderr)
             return False
         is_dir = path.is_dir()
     else:
@@ -138,7 +138,7 @@ def _delete_path(
         else:
             path.unlink(missing_ok=True)
     except OSError as error:
-        safe_print(
+        print(
             f"Error: Failed to delete '{path}': {error.strerror or error}",
             file=sys.stderr,
         )

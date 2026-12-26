@@ -98,30 +98,26 @@ def _run_builtin_task(
 
     if task_name == "_zsh_completion":
         from .completion.zsh import get_zsh_completion_script
-        from .io import safe_print
 
-        safe_print(get_zsh_completion_script(name=second_arg))
+        print(get_zsh_completion_script(name=second_arg))
         return True
 
     if task_name == "_bash_completion":
         from .completion.bash import get_bash_completion_script
-        from .io import safe_print
 
-        safe_print(get_bash_completion_script(name=second_arg))
+        print(get_bash_completion_script(name=second_arg))
         return True
 
     if task_name == "_fish_completion":
         from .completion.fish import get_fish_completion_script
-        from .io import safe_print
 
-        safe_print(get_fish_completion_script(name=second_arg))
+        print(get_fish_completion_script(name=second_arg))
         return True
 
     if task_name == "_powershell_completion":
         from .completion.powershell import get_powershell_completion_script
-        from .io import safe_print
 
-        safe_print(get_powershell_completion_script(name=second_arg))
+        print(get_powershell_completion_script(name=second_arg))
         return True
 
     return False

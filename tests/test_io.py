@@ -4,7 +4,6 @@ import pytest
 
 from poethepoet.io import PoeIO, safe_print
 from poethepoet.scripts import rm
-from poethepoet.skills.install import install_skill
 
 
 @pytest.mark.parametrize("errors", ["strict", "surrogateescape"])
@@ -113,21 +112,3 @@ def test_rm_with_unencodable_path(capture_cp1252_stdout, tmp_path):
 
     assert not target.exists()
     assert "\\U0001f680.txt" in read_stdout()
-
-
-def test_install_skill_with_unencodable_path(
-    capture_cp1252_stdout, monkeypatch, tmp_path
-):
-    read_stdout = capture_cp1252_stdout()
-    project_dir = tmp_path / "\U0001f680"
-    project_dir.joinpath(".claude").mkdir(parents=True)
-    monkeypatch.chdir(project_dir)
-    monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
-
-    install_skill()
-
-    assert project_dir.joinpath(".claude/skills/poethepoet/SKILL.md").is_file()
-    output = read_stdout()
-    assert "Found skills directory: " in output
-    assert "Skill installed to " in output
-    assert "\\U0001f680" in output

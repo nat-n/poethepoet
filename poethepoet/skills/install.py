@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..__version__ import __version__
-from ..io import safe_print
 
 if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
@@ -29,7 +28,7 @@ def install_skill(skills_dir: Path | None = None, upgrade: bool = False) -> None
         detected = _detect_skills_dir()
         if upgrade:
             if detected is None:
-                safe_print(
+                print(
                     "Could not detect a skills directory. "
                     "Provide a path: poe _install_skill <skills-dir> --upgrade"
                 )
@@ -45,41 +44,39 @@ def install_skill(skills_dir: Path | None = None, upgrade: bool = False) -> None
         if upgrade:
             if cmp >= 0:
                 status = "up to date" if cmp == 0 else f"newer ({existing})"
-                safe_print(f"Installed skill is already {status}, skipping.")
+                print(f"Installed skill is already {status}, skipping.")
                 return
-            safe_print(
-                f"Upgrading skill from {existing or 'unknown'} to {__version__}..."
-            )
+            print(f"Upgrading skill from {existing or 'unknown'} to {__version__}...")
         else:
             if existing:
                 if cmp > 0:
-                    safe_print(
+                    print(
                         f"Installed skill version {existing} is newer "
                         f"than poe {__version__}."
                     )
                     if not _confirm("Downgrade? [y/N] ", default=False):
-                        safe_print("Cancelled.")
+                        print("Cancelled.")
                         return
                 elif cmp == 0:
-                    safe_print(f"Skill version {existing} is already up to date.")
+                    print(f"Skill version {existing} is already up to date.")
                     if not _confirm("Reinstall? [y/N] ", default=False):
-                        safe_print("Cancelled.")
+                        print("Cancelled.")
                         return
                 else:
-                    safe_print(f"Upgrading skill from {existing} to {__version__}.")
+                    print(f"Upgrading skill from {existing} to {__version__}.")
                     if not _confirm("Proceed? [Y/n] ", default=True):
-                        safe_print("Cancelled.")
+                        print("Cancelled.")
                         return
             else:
-                safe_print(f"Skill is already installed at {dest} (version unknown).")
+                print(f"Skill is already installed at {dest} (version unknown).")
                 if not _confirm("Overwrite? [y/N] ", default=False):
-                    safe_print("Cancelled.")
+                    print("Cancelled.")
                     return
 
         shutil.rmtree(dest)
 
     _copy_skill(dest)
-    safe_print(f"Skill installed to {dest}")
+    print(f"Skill installed to {dest}")
 
 
 def _detect_skills_dir() -> Path | None:
@@ -114,9 +111,7 @@ def _prompt_for_skills_dir(detected: Path | None) -> Path:
     Raises SystemExit(0) if the user cancels.
     """
     if detected:
-        # input() can't escape a path that stdout can't encode, so print it separately
-        safe_print(f"Found skills directory: {detected}")
-        answer = input("Install here? [Y/n] ").strip().lower()
+        answer = input(f"Install to {detected}? [Y/n] ").strip().lower()
         if answer in ("", "y", "yes"):
             return detected
         if answer not in ("n", "no") and answer.startswith(("/", "~", ".", "..")):
@@ -124,7 +119,7 @@ def _prompt_for_skills_dir(detected: Path | None) -> Path:
 
     path_str = input("Enter skills directory path: ").strip()
     if not path_str:
-        safe_print("No path provided. Installation cancelled.")
+        print("No path provided. Installation cancelled.")
         raise SystemExit(0)
     return Path(path_str).expanduser().resolve()
 
