@@ -193,14 +193,14 @@ def _check_python_content(spec: Any, inherited_args: set[str] = frozenset()) -> 
     from poethepoet.helpers.python import resolve_expression
     from poethepoet.helpers.script import parse_script_reference
 
-    arg_names = inherited_args | _arg_names(spec.options.get("args"))
+    arg_names = inherited_args | _arg_names(spec.options.get("args")) | {"_extra_args"}
     task_key = spec.task_type.__key__
 
     if task_key == "script" and ":" in spec.content:
         parse_script_reference(
             spec.content,
             dict.fromkeys(arg_names),
-            allowed_vars={"sys", "os", "environ"},
+            allowed_vars={"sys", "os", "environ", "_dry_run"},
         )
     elif task_key == "expr":
         source = re.sub(r"\$\{(\w+)[^}]*\}", r"__env.\1", spec.content.strip())
@@ -211,6 +211,11 @@ def _check_python_content(spec: Any, inherited_args: set[str] = frozenset()) -> 
         )
     elif task_key == "switch":
         _check_python_content(spec.control_task_spec, arg_names)
+        for _, case_spec in spec.case_task_specs:
+            _check_python_content(case_spec, arg_names)
+    elif task_key in ("sequence", "parallel"):
+        for subtask in spec.subtasks:
+            _check_python_content(subtask, arg_names)
 
 
 @pytest.mark.parametrize(
@@ -221,15 +226,19 @@ def _check_python_content(spec: Any, inherited_args: set[str] = frozenset()) -> 
 def test_skill_toml_snippet_is_valid_poe_config(
     file_name: str, line: int, content: str, tmp_path: Path
 ):
-    from poethepoet.config import PoeConfig
-    from poethepoet.task.base import TaskSpecFactory
-
     if reason := _skip_reason(file_name, content):
         pytest.skip(reason)
 
-    config_path = _build_project(content, tmp_path)
+    _validate_snippet(content, tmp_path)
 
-    config = PoeConfig(cwd=tmp_path)
+
+def _validate_snippet(content: str, project_dir: Path) -> None:
+    from poethepoet.config import PoeConfig
+    from poethepoet.task.base import TaskSpecFactory
+
+    config_path = _build_project(content, project_dir)
+
+    config = PoeConfig(cwd=project_dir)
     config.load_sync(strict=True)
     factory = TaskSpecFactory(config)
     for spec in factory.load_all():
@@ -239,6 +248,51 @@ def test_skill_toml_snippet_is_valid_poe_config(
     assert config.task_names, (
         f"No tasks loaded from:\n{config_path.read_text(encoding='utf-8')}"
     )
+
+
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        "{content}",
+        "sequence = [{{ {content} }}]",
+        "parallel = [{{ {content} }}]",
+        'control.expr = "1"\nswitch = [{{ case = "1", {content} }}]',
+        'control = {{ {content} }}\nswitch = [{{ cmd = "echo ok" }}]',
+        'control.expr = "1"\n'
+        "switch = [{{ sequence = [{{ parallel = [{{ {content} }}] }}] }}]",
+    ],
+    ids=["standalone", "sequence", "parallel", "case", "control", "nested"],
+)
+@pytest.mark.parametrize(
+    ("content", "invalid_variable"),
+    [
+        ('expr = "len(_extra_args)"', None),
+        ('script = "builtins:print(_extra_args)"', None),
+        ('script = "builtins:print(_dry_run)"', None),
+        ('expr = "_value"', None),
+        ('script = "builtins:print(_value)"', None),
+        ('expr = "missing_var"', "missing_var"),
+        ('script = "builtins:print(missing_var)"', "missing_var"),
+        ('expr = "_dry_run"', "_dry_run"),
+    ],
+)
+def test_python_snippet_variable_scope(
+    wrapper: str, content: str, invalid_variable: str | None, tmp_path: Path
+):
+    """
+    Check Python variable scope through nested tasks, including inherited args
+    and framework variables, while still rejecting unknown names.
+    """
+    from poethepoet.exceptions import ExpressionParseError
+
+    snippet = '[tool.poe.tasks.example]\nargs = ["_value"]\n' + wrapper.format(
+        content=content
+    )
+    if invalid_variable:
+        with pytest.raises(ExpressionParseError, match=invalid_variable):
+            _validate_snippet(snippet, tmp_path)
+    else:
+        _validate_snippet(snippet, tmp_path)
 
 
 def test_skipped_snippets_each_match_one_block():

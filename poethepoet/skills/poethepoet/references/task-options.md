@@ -1,9 +1,10 @@
 # Task Options Reference
 
-These options are available on every task type: `help`, `args`, `env`, `envfile`, `deps`, `uses`, `uses_env`, `cwd`, `executor`, `verbosity`. The rest are type-specific:
+These options are available on every task type: `help`, `args`, `env`, `envfile`, `deps`, `uses`, `uses_env`, `cwd`, `verbosity`. The rest are type-specific:
 
 | Option | Task types |
 | --- | --- |
+| `executor` | all except `ref` |
 | `capture_stdout` | all except `sequence` and `parallel` |
 | `ignore_fail` | all except `switch` (`ref`: `true`/`false` only) |
 | `use_exec` | `cmd`, `script`, `expr` |
