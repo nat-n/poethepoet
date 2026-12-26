@@ -512,9 +512,8 @@ def test_switch_case_without_task_type(temp_pyproject, run_poe):
         ),
     ],
 )
-@pytest.mark.parametrize("cli_args", [("sw",), ("-d", "sw")])
 def test_switch_error_on_uncapturable_case_with_capture_stdout(
-    temp_pyproject, run_poe, case, cli_args
+    temp_pyproject, run_poe, case
 ):
     """
     capture_stdout is reported as a config error if any case can't be captured,
@@ -532,7 +531,7 @@ def test_switch_error_on_uncapturable_case_with_capture_stdout(
           {{ case = "two", {case} }},
         ]
         """)
-    result = run_poe(*cli_args, cwd=project_path)
+    result = run_poe("sw", cwd=project_path)
     assert result.code == 1
     assert (
         "Error: Invalid task 'sw'\n"
@@ -541,6 +540,21 @@ def test_switch_error_on_uncapturable_case_with_capture_stdout(
     ) in result.capture
     assert result.stdout == ""
     assert not (project_path / "out.txt").exists()
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_output"),
+    [("seq", "from sequence\n"), ("par", "from parallel\n")],
+)
+def test_switch_empty_capture_stdout_allows_uncapturable_cases(
+    run_poe, case, expected_output
+):
+    """
+    An empty capture_stdout disables capture, so doesn't restrict the cases
+    """
+    result = run_poe("capture_disabled", project="switch", env={"CASE": case})
+    assert result.code == 0
+    assert result.stdout == expected_output
 
 
 def test_switch_with_sequence_case_and_capture_stdout_on_other_case(

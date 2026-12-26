@@ -205,6 +205,18 @@
         }
       ]
     },
+    "capturable_switch_cases": {
+      "items": {
+        "additionalProperties": true,
+        "properties": {
+          "parallel": false,
+          "sequence": false,
+          "switch": { "$ref": "#/definitions/capturable_switch_cases" }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
     "cmd_task": {
       "additionalProperties": false,
       "if": {
@@ -1927,7 +1939,9 @@
       "additionalProperties": false,
       "if": {
         "additionalProperties": true,
-        "properties": { "capture_stdout": { "type": "string" } },
+        "properties": {
+          "capture_stdout": { "minLength": 1, "type": "string" }
+        },
         "required": ["capture_stdout"]
       },
       "properties": {
@@ -2031,14 +2045,7 @@
       "then": {
         "additionalProperties": true,
         "properties": {
-          "switch": {
-            "items": {
-              "additionalProperties": true,
-              "properties": { "parallel": false, "sequence": false },
-              "type": "object"
-            },
-            "type": "array"
-          }
+          "switch": { "$ref": "#/definitions/capturable_switch_cases" }
         }
       },
       "type": "object"
@@ -2047,7 +2054,9 @@
       "additionalProperties": false,
       "if": {
         "additionalProperties": true,
-        "properties": { "capture_stdout": { "type": "string" } },
+        "properties": {
+          "capture_stdout": { "minLength": 1, "type": "string" }
+        },
         "required": ["capture_stdout"]
       },
       "properties": {
@@ -2172,14 +2181,7 @@
       "then": {
         "additionalProperties": true,
         "properties": {
-          "switch": {
-            "items": {
-              "additionalProperties": true,
-              "properties": { "parallel": false, "sequence": false },
-              "type": "object"
-            },
-            "type": "array"
-          }
+          "switch": { "$ref": "#/definitions/capturable_switch_cases" }
         }
       },
       "type": "object"
