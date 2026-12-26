@@ -100,7 +100,7 @@ Reference tests/README.md for instructions on how to write, run, and debug tests
 This project ships an Agent Skill at `poethepoet/skills/poethepoet/` that teaches AI coding assistants how to use poe. End-users install it via `poe _install_skill`, which copies the tree into a detected `.claude/skills/`, `.codex/skills/`, etc. (see `poethepoet/skills/install.py`).
 
 - **Skill content**: `SKILL.md` + `references/*.md` (task-types, task-options, args-reference, creating-tasks, task-packages).
-- **Pinned version**: `poethepoet/skills/poethepoet/version.txt` — kept in step with poe's user-facing surface. Bump it when skill content changes meaningfully.
+- **Pinned version**: `poethepoet/skills/poethepoet/version.txt` and the version that `SKILL.md` targets always match the package version (`tests/test_version.py` checks `version.txt`). `poe bump-version` updates both at release time, so don't change them in a feature or bugfix PR.
 - **Evals**: `tests/skills/evals.json` (corpus) and `tests/skills/run_evals.py` (runner). The runner copies the skill into a fixture project's `.claude/skills/` and shells out to `claude -p`, so it exercises the real discovery path. Run via `poe eval-skill`.
 
 When you change poe's behaviour, syntax, or user-facing semantics, check whether the skill's reference docs still describe it correctly — drift here causes downstream agents to hedge or generate broken configs. If you spot a gap while working on the skill, the canonical answer is in the installed source (`poethepoet/task/*.py`) and the published docs (https://poethepoet.natn.io); verify before paraphrasing.
@@ -158,6 +158,7 @@ Also:
 - The user docs are in the repo and good source of context on how the product is meant to work.
 - When writing tests, observe and replicate local testing style.
 - When introducing new patterns or making any kind of contribution to architecture present the plan for operator review before making change to code.
+- Don't bump the package version in feature or bugfix PRs. Several PRs' worth of changes are usually batched into each release, and the version is bumped with `poe bump-version` when the release is made.
 
 ### Code style
 
