@@ -781,6 +781,8 @@ class PoeTask(metaclass=MetaPoeTask):
         delegate_dry_run: bool = False,
         working_dir: Path | None = None,
     ):
+        if working_dir is None:
+            working_dir = self.get_working_dir(env)
         if isinstance(self.capture_stdout, str) and self.capture_stdout_task:
             env.warn_unset_option_vars(
                 self.capture_stdout,
@@ -791,9 +793,7 @@ class PoeTask(metaclass=MetaPoeTask):
         executor = context.get_executor(
             self.invocation,
             env,
-            working_dir=(
-                working_dir if working_dir is not None else self.get_working_dir(env)
-            ),
+            working_dir=working_dir,
             executor_config=self.spec.options.get("executor"),
             group_executor_config=(
                 self.spec.group.executor if self.spec.group else None

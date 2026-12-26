@@ -409,6 +409,22 @@ def test_cmd_with_capture_stdout_warns_about_unset_var(
     assert project_path.joinpath(output_file).read_text() == "hi\n"
 
 
+def test_cmd_warns_about_extra_args_in_cwd(run_poe, temp_pyproject):
+    """
+    _extra_args never resolves to a value in cwd, so it warns even with free args
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.xa]
+        cmd = "poe_test_pwd"
+        cwd = "${_extra_args}"
+        """)
+    result = run_poe("xa", "foo", cwd=project_path)
+    assert result.capture.startswith(
+        "Warning: Variable $_extra_args referenced in the cwd option of task 'xa' "
+        "is not set\n"
+    )
+
+
 def test_cmd_warns_about_unset_var_once_per_option(run_poe, temp_pyproject):
     """
     The same unset variable in cwd and capture_stdout gets a warning for each option
