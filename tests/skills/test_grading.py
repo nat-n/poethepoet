@@ -77,6 +77,38 @@ def test_negate_assertion_passes_for_labelled_didactic_answer():
     assert result["passed"] is True
 
 
+def test_result_annotation_marks_counter_example():
+    """
+    Showing the quoted form evaluating to ``__env.STAGE`` demonstrates that it
+    is broken, even without a wrong/❌ label. This is the shape of a correct
+    eval-6 answer that the grader used to fail.
+    """
+    response = (
+        'No. Leave it unquoted: `expr = "${STAGE}"`. Quoting it gives you the '
+        "wrong value.\n\n"
+        "If you quote it, you get the literal text instead of the value:\n\n"
+        "```\n"
+        'expr = "${STAGE}"      →  prod\n'
+        "expr = \"'${STAGE}'\"    →  __env.STAGE\n"
+        "```\n"
+    )
+    results = grade(response, _expectations(6))
+    assert [result["passed"] for result in results] == [None, True, True]
+
+
+def test_result_annotation_with_a_value_is_not_exempt():
+    """A quoted form shown producing the value is a recommendation."""
+    text = "Quote it:\n```\nexpr = \"'${STAGE}'\"    →  prod\n```\n"
+    assert _is_labeled_counter_example(text, FORBIDDEN) is False
+
+
+def test_eval_6_requires_the_unquoted_form():
+    """An answer that never shows ``expr = "${STAGE}"`` doesn't confirm it."""
+    response = "You don't need any quotes, poe handles it for you.\n"
+    results = grade(response, _expectations(6))
+    assert results[1]["passed"] is False
+
+
 def _expectations(eval_id: int) -> list[str]:
     evals = json.loads((Path(__file__).parent / "evals.json").read_text())["evals"]
     return next(item["expectations"] for item in evals if item["id"] == eval_id)

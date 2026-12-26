@@ -177,6 +177,11 @@ _COUNTER_EXAMPLE_MARKERS = (
 # ``[tool.poe.tasks.x]`` header which in turn sits above the value.
 _COUNTER_EXAMPLE_LOOKBACK = 3
 
+# A line that shows the forbidden form evaluating to poe's internal
+# ``__env.VAR`` reference (e.g. ``expr = "'${STAGE}'"  →  __env.STAGE``) is
+# demonstrating that the form is broken, so it counts as labelled too.
+_BROKEN_RESULT_PATTERN = re.compile(r"(→|->|=>|gives|yields|returns)\s*[`'\"]*__env\.")
+
 
 def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
     """
@@ -188,6 +193,9 @@ def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
 
     The window reaches back over preceding lines because the label is commonly
     above the code, not on the same line (see ``_COUNTER_EXAMPLE_LOOKBACK``).
+
+    A matched line that shows the form's result as the literal ``__env.VAR``
+    reference also counts as labelled (see ``_BROKEN_RESULT_PATTERN``).
 
     Conservative: a single un-labelled occurrence means False (recommendation).
 
@@ -206,7 +214,9 @@ def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
         window = "\n".join(
             lines[max(0, line_no - _COUNTER_EXAMPLE_LOOKBACK) : line_no + 1]
         ).lower()
-        if not any(marker in window for marker in _COUNTER_EXAMPLE_MARKERS):
+        if any(marker in window for marker in _COUNTER_EXAMPLE_MARKERS):
+            continue
+        if not _BROKEN_RESULT_PATTERN.search(lines[line_no]):
             return False
     return bool(positions)
 
@@ -274,8 +284,9 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
         #
         # Eval 2: `--` is forwarded literally to a task without declared args.
         ("poe lint -- --fix", "poe lint -- --fix", "negate"),
-        # Eval 6: agent must not recommend wrapping ${VAR} in quotes inside an expr.
-        ("without extra quoting", "\nexpr = \"'${STAGE}'\"", "negate"),
+        # Eval 6: agent must show the unquoted form, and must not recommend
+        # wrapping ${VAR} in quotes inside an expr.
+        ("without extra quoting", re.compile(r'expr\s*=\s*"\$\{STAGE\}"')),
         ("does not recommend wrapping", "\nexpr = \"'${STAGE}'\"", "negate"),
         # Eval 7: control expr should use the bare arg name (typed value), not
         # the ${...} env-string form; matches dotted and inline-table forms.
