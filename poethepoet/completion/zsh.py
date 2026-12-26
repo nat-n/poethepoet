@@ -60,7 +60,7 @@ _TARGET_PATH_LOGIC = """
             if (( $DIR_ARGS[(Ie)$_opt] )); then
                 target_path="${words[i]#*=}"
             fi
-            # Value is consumed in the same word — skip to next
+            # Value is consumed in the same word - skip to next
             continue
         fi
         if (( $DIR_ARGS[(Ie)${words[i]}] )); then
@@ -516,7 +516,7 @@ _poe_caching_policy() {
         '    if [[ -n "$current_task" && CURRENT -gt $current_task_idx ]]; then\n'
         '        state="args"\n'
         "        # Replicate the $words/$CURRENT stripping that _arguments -C\n"
-        "        # does for *::arg:->args — keep task name as $words[1] and\n"
+        "        # does for *::arg:->args - keep task name as $words[1] and\n"
         "        # only task args after it, so the args handler and its inner\n"
         "        # _arguments -s call see the correct context.\n"
         "        (( CURRENT -= current_task_idx - 1 ))\n"
