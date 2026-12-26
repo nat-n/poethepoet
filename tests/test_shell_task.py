@@ -267,3 +267,21 @@ def test_interpreter_python_resolves_python3(run_poe, tmp_path):
     assert result.capture == "Poe => import sys; print(sys.executable)\n"
     assert result.stdout == f"{bin_dir / 'python3'}\n"
     assert result.stderr == ""
+
+
+def test_interpreter_python_is_unbuffered_when_output_is_streamed(
+    run_poe, temp_pyproject
+):
+    """
+    A python shell task in a parallel task gets -u, like script and expr tasks
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.flags]
+        interpreter = "python"
+        shell = "import sys; print('-u' in sys.orig_argv)"
+
+        [tool.poe.tasks.par]
+        parallel = ["flags"]
+        """)
+    result = run_poe("par", cwd=project_path)
+    assert result.stdout == "flags | True\n"

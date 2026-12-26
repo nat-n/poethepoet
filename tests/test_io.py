@@ -127,7 +127,7 @@ def test_print_warning_once_is_scoped_to_the_io_tree():
         parent=root_io, new_warning_scope=True, make_default=False
     ).print_warning_once("key", "next run")
 
-    assert stream.getvalue() == ("Warning: first\nWarning: second\nWarning: next run\n")
+    assert stream.getvalue() == "Warning: first\nWarning: second\nWarning: next run\n"
 
 
 def test_print_warning_once_does_not_record_suppressed_warnings():

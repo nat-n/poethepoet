@@ -97,6 +97,22 @@ def test_subtasks_inherit_cwd_option_as_default(run_poe, is_windows):
     assert result.stderr == ""
 
 
+def test_inline_subtask_warns_about_unset_var_in_capture_stdout(
+    run_poe, temp_pyproject
+):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.seq]
+        sequence = [{ cmd = "poe_test_echo hi", capture_stdout = "${UNSET_X}out.txt" }]
+        """)
+    result = run_poe("seq", cwd=project_path)
+    assert result.capture == (
+        "Warning: Variable $UNSET_X referenced in the capture_stdout option of task "
+        "'seq[0]' is not set\n"
+        "Poe <= poe_test_echo hi\n"
+    )
+    assert project_path.joinpath("out.txt").read_text() == "hi\n"
+
+
 def test_subtasks_warn_about_unset_var_in_inherited_cwd(run_poe, temp_pyproject):
     project_path = temp_pyproject("""
         [tool.poe.tasks.seq]

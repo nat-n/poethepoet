@@ -161,7 +161,11 @@ class TaskContext(NamedTuple):
     specs: TaskSpecFactory
     cwd_task: str | None = None
     """
-    The name of the task whose cwd option cwd comes from, if any
+    Name of the task whose cwd option set cwd, if any
+    """
+    capture_stdout_task: str | None = None
+    """
+    Name of the task whose capture_stdout option is forwarded to this one, if any
     """
 
     @property
@@ -170,14 +174,15 @@ class TaskContext(NamedTuple):
 
     @classmethod
     def from_task(cls, parent_task: PoeTask, task_spec: PoeTask.TaskSpec):
+        if (parent_cwd := parent_task.spec.options.get("cwd")) is not None:
+            cwd, cwd_task = str(parent_cwd), parent_task.name
+        else:
+            cwd, cwd_task = parent_task.ctx.cwd, parent_task.ctx.cwd_task
         return cls(
             config=parent_task.ctx.config,
-            cwd=str(parent_task.spec.options.get("cwd", parent_task.ctx.cwd)),
-            cwd_task=(
-                parent_task.name
-                if parent_task.spec.options.get("cwd") is not None
-                else parent_task.ctx.cwd_task
-            ),
+            cwd=cwd,
+            cwd_task=cwd_task,
+            capture_stdout_task=parent_task.capture_stdout_task,
             specs=parent_task.ctx.specs,
             io=PoeIO(
                 parent=parent_task.ctx.io,
@@ -537,7 +542,17 @@ class PoeTask(metaclass=MetaPoeTask):
         self.spec = spec
         self.invocation = invocation
         self.ctx = ctx
-        self.capture_stdout = spec.options.capture_stdout or capture_stdout
+        self.capture_stdout: str | bool
+        self.capture_stdout_task: str | None
+        if spec.options.capture_stdout:
+            self.capture_stdout = spec.options.capture_stdout
+            self.capture_stdout_task = self.name
+        else:
+            # Possibly a capture_stdout option forwarded by a ref or switch task
+            self.capture_stdout = capture_stdout
+            self.capture_stdout_task = (
+                ctx.capture_stdout_task if isinstance(capture_stdout, str) else None
+            )
         self._is_windows = sys.platform == "win32"
 
     @property
@@ -766,10 +781,19 @@ class PoeTask(metaclass=MetaPoeTask):
         delegate_dry_run: bool = False,
         working_dir: Path | None = None,
     ):
+        if isinstance(self.capture_stdout, str) and self.capture_stdout_task:
+            env.warn_unset_option_vars(
+                self.capture_stdout,
+                option="capture_stdout",
+                task_name=self.capture_stdout_task,
+                io=self.ctx.io,
+            )
         executor = context.get_executor(
             self.invocation,
             env,
-            working_dir=working_dir or self.get_working_dir(env),
+            working_dir=(
+                working_dir if working_dir is not None else self.get_working_dir(env)
+            ),
             executor_config=self.spec.options.get("executor"),
             group_executor_config=(
                 self.spec.group.executor if self.spec.group else None
