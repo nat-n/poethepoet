@@ -287,7 +287,7 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
         #
         # Eval 6: agent must show the unquoted form, and must not recommend
         # wrapping ${VAR} in quotes inside an expr.
-        ("without extra quoting", re.compile(r'expr\s*=\s*"\$\{STAGE\}"')),
+        ("without extra quoting", re.compile(r"""expr\s*=\s*(["'])\$\{STAGE\}\1""")),
         ("does not recommend wrapping", "\nexpr = \"'${STAGE}'\"", "negate"),
         # Eval 7: control expr should use the bare arg name (typed value), not
         # the ${...} env-string form, and args must not be on a [[...switch]]

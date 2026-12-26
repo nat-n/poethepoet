@@ -115,6 +115,24 @@ def test_eval_6_requires_the_unquoted_form():
     assert results[1]["passed"] is False
 
 
+@pytest.mark.parametrize(
+    ("definition", "expected"),
+    [
+        ('expr = "${STAGE}"', True),
+        ("expr = '${STAGE}'", True),
+        ("expr = \"'${STAGE}'\"", False),
+        ("expr = '\"${STAGE}\"'", False),
+        ("expr = \"${STAGE}'", False),
+        ("expr = '${STAGE}\"", False),
+    ],
+)
+def test_eval_6_distinguishes_toml_delimiters_from_expression_quotes(
+    definition: str, expected: bool
+):
+    response = f"Use this expression:\n```toml\n{definition}\n```\n"
+    assert grade(response, _expectations(6))[1]["passed"] is expected
+
+
 def _expectations(eval_id: int) -> list[str]:
     evals_path = Path(__file__).parent / "evals.json"
     evals = json.loads(evals_path.read_text(encoding="utf-8"))["evals"]
