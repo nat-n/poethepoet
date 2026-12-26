@@ -100,7 +100,11 @@ def test_subtasks_inherit_cwd_option_as_default(run_poe, is_windows):
 def test_subtasks_warn_about_unset_var_in_inherited_cwd(run_poe, temp_pyproject):
     project_path = temp_pyproject("""
         [tool.poe.tasks.seq]
-        sequence = [{ cmd = "poe_test_pwd" }, { cmd = "poe_test_pwd", cwd = "." }]
+        sequence = [
+          { cmd = "poe_test_pwd" },
+          { cmd = "poe_test_pwd" },
+          { cmd = "poe_test_pwd", cwd = "." },
+        ]
         cwd = "${UNSET_DIR}"
         """)
     result = run_poe("seq", cwd=project_path)
@@ -109,8 +113,9 @@ def test_subtasks_warn_about_unset_var_in_inherited_cwd(run_poe, temp_pyproject)
         "is not set\n"
         "Poe => poe_test_pwd\n"
         "Poe => poe_test_pwd\n"
+        "Poe => poe_test_pwd\n"
     )
-    assert result.stdout == f"{project_path}\n{project_path}\n"
+    assert result.stdout == f"{project_path}\n" * 3
     assert result.stderr == ""
 
 

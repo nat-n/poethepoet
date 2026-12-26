@@ -498,3 +498,25 @@ def test_switch_case_without_task_type(temp_pyproject, run_poe):
         "exactly one task key\n"
     ) in result.capture
     assert result.stdout == ""
+
+
+def test_switch_warns_once_about_unset_var_in_cwd(temp_pyproject, run_poe):
+    """
+    The control and case tasks both inherit the switch's cwd, but an unset variable
+    in it is only reported once
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.sw]
+        control = "poe_test_echo one"
+        switch = [{ case = "one", cmd = "poe_test_pwd" }]
+        cwd = "${UNSET_DIR}"
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.capture == (
+        "Warning: Variable $UNSET_DIR referenced in the cwd option of task 'sw' "
+        "is not set\n"
+        "Poe <= poe_test_echo one\n"
+        "Poe => poe_test_pwd\n"
+    )
+    assert result.stdout == f"{project_path}\n"
+    assert result.stderr == ""

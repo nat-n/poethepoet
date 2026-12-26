@@ -186,16 +186,17 @@ class TaskEnv(Mapping[str, str]):
     ) -> str:
         """
         Resolve the template value of a task option, warning about any variables it
-        references that are not set. Task args are exempt, since leaving an optional
-        arg unset is deliberate.
+        references that are not set, once per run. Task args are exempt, since leaving
+        an optional arg unset is deliberate.
         """
         parsed_template = parse_template(template)
         for var_name in dict.fromkeys(parsed_template.iter_unset_params(self)):
             if var_name in self._arg_vars:
                 continue
-            io.print_warning(
+            io.print_warning_once(
+                ("unset-option-var", option, task_name, var_name),
                 f"Variable ${var_name} referenced in the {option} option of task "
-                f"{task_name!r} is not set"
+                f"{task_name!r} is not set",
             )
         return parsed_template.resolve(self)
 
