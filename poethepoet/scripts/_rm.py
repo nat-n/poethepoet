@@ -3,6 +3,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from ..io import safe_print
+
 
 def rm(
     *patterns: str,
@@ -43,9 +45,9 @@ def rm(
     for pattern in patterns:
         matches = _glob(pattern, cwd)
         if verbosity > 0 and not matches:
-            print(f"No files or directories to delete matching {pattern!r}")
+            safe_print(f"No files or directories to delete matching {pattern!r}")
         elif verbosity >= 0 and len(matches) > 1:
-            print(f"Deleting paths matching {pattern!r}")
+            safe_print(f"Deleting paths matching {pattern!r}")
 
         for match in matches:
             if not _delete_path(match, verbosity, dry_run, protected_paths):
@@ -118,7 +120,7 @@ def _delete_path(
         is_dir = False
     elif path.exists():
         if _get_path_id(path) in protected_paths:
-            print(f"Error: Refusing to delete '{path}'", file=sys.stderr)
+            safe_print(f"Error: Refusing to delete '{path}'", file=sys.stderr)
             return False
         is_dir = path.is_dir()
     else:
@@ -126,7 +128,7 @@ def _delete_path(
         return True
 
     if verbosity > 0:
-        print(f"Deleting {'directory' if is_dir else 'file'} '{path}'")
+        safe_print(f"Deleting {'directory' if is_dir else 'file'} '{path}'")
     if dry_run:
         return True
 
@@ -136,7 +138,7 @@ def _delete_path(
         else:
             path.unlink(missing_ok=True)
     except OSError as error:
-        print(
+        safe_print(
             f"Error: Failed to delete '{path}': {error.strerror or error}",
             file=sys.stderr,
         )
