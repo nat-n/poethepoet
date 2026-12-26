@@ -341,3 +341,24 @@ def test_executables_resolve_from_task_path(run_poe, temp_pyproject, tmp_path):
     result = run_poe("which-python", cwd=project_path)
     assert result.stdout == "yes\n"
     assert result.stderr == ""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows also searches poe's PATH")
+def test_executables_are_not_found_outside_a_replaced_task_path(
+    run_poe, temp_pyproject, tmp_path
+):
+    """
+    A task that replaces PATH must include the directory of the executables it runs,
+    since poe doesn't fall back to its own PATH
+    """
+    task_bin = tmp_path / "task_bin"
+    task_bin.mkdir()
+    project_path = temp_pyproject(f"""
+            [tool.poe.tasks.echo]
+            cmd = "poe_test_echo hi"
+            executor = "simple"
+            env = {{ PATH = "{task_bin.as_posix()}" }}
+        """)
+    result = run_poe("echo", cwd=project_path)
+    assert result.code == 1
+    assert "Error: executable 'poe_test_echo' could not be found" in result.capture
