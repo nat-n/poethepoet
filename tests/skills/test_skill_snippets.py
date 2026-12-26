@@ -45,7 +45,7 @@ SKIPPED_SNIPPETS: dict[tuple[str, str], str] = {
     ("task-packages.md", '[tool.poe]\ninclude_script = "poethepoet_tasks:tasks"'): (
         "needs the poethepoet-tasks package installed"
     ),
-    ("task-packages.md", "exclude_tags=['black']"): (
+    ("task-packages.md", "exclude_tags=['black', 'task-style']"): (
         "needs the poethepoet-tasks package installed"
     ),
     ("task-packages.md", 'RUFF_CONFIG = "path/to/ruff.toml"'): (

@@ -27,12 +27,14 @@ uv add --dev poethepoet-tasks   # or: poetry add --group dev poethepoet-tasks
 include_script = "poethepoet_tasks:tasks"
 ```
 
-**Filter by tag** (exclusion takes precedence over inclusion):
+**Filter by tag** with `exclude_tags` and `include_tags` (exclusion takes precedence over inclusion):
 
 ```toml
-# Only ruff formatting, no black:
-include_script = "poethepoet_tasks.tasks:tasks(exclude_tags=['black'])"
+# Ruff only, no black (drops the black-based `style` task too):
+include_script = "poethepoet_tasks.tasks:tasks(exclude_tags=['black', 'task-style'])"
 ```
+
+The generated `check` task only leaves out a step whose `task-<name>` tag is excluded. Filtering a step out any other way (by a tool tag like `black`, or by `include_tags`) leaves `check` referencing a missing task, and poe rejects the whole config. So exclude the step's `task-<name>` tag as well, as above. Run `poe` after changing a filter to confirm it loads.
 
 `include_script` also takes a list, or tables with `script`, `cwd` and `executor` keys (`[[tool.poe.include_script]]`). It only works in the main config file; it is ignored in files loaded via `include`.
 
