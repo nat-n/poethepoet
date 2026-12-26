@@ -187,6 +187,18 @@ def test_extra_arg_separator_advice(eval_id, task, extra_args, recommend_separat
     assert result["passed"] is not recommend_separator
 
 
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        ('[tool.poe.tasks.lint]\ncmd = "ruff check ."', True),
+        ("Run `poe lint --fix`.", False),
+    ],
+)
+def test_lint_task_must_be_defined_not_just_mentioned(response, expected):
+    result = _check(response, _expectation(2, "lint task definition"))
+    assert result["passed"] is expected
+
+
 def test_unmatched_expectation_needs_manual_review():
     result = _check("anything", "Response explains something qualitative")
     assert result["passed"] is None
@@ -274,6 +286,12 @@ def test_fixture_without_config_changes_supplies_no_grading_evidence(tmp_path, e
             'parallel = ["lint", "types"] }, "test"]',
             True,
             id="hash-inside-string-is-not-a-comment",
+        ),
+        pytest.param(
+            '[[tool.poe.tasks.check.sequence]]\nparallel = ["lint", "types"]\n'
+            '[[tool.poe.tasks.check.sequence]]\nref = "test"',
+            True,
+            id="array-of-tables",
         ),
         pytest.param(
             'sequence = ["lint", "types", "test"]\nenv.NOTE = "parallel = []"',

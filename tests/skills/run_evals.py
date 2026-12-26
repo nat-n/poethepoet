@@ -247,7 +247,8 @@ def _task_defined(name: str) -> re.Pattern:
 
 def _option_defined(name: str) -> re.Pattern:
     """
-    Match a TOML option outside comments and single-line string values.
+    Match a TOML option outside comments and single-line string values, as a key
+    or as an array of tables (``[[tool.poe.tasks.x.sequence]]``).
 
     Consume quoted values whole, so a hash inside a string does not hide a
     subsequent inline option, and option-like text inside a string cannot match.
@@ -255,7 +256,7 @@ def _option_defined(name: str) -> re.Pattern:
     """
     return re.compile(
         r"""^(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^#'"\n])*?"""
-        rf"\b{re.escape(name)}\s*=",
+        rf"(?:\b{re.escape(name)}\s*=|\[\[[\w.-]+\.{re.escape(name)}\]\])",
         re.MULTILINE,
     )
 

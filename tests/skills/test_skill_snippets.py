@@ -435,7 +435,7 @@ def _record_command_args(task: dict[str, Any], executable: str) -> None:
     command, _, arguments = task["cmd"].partition(" ")
     assert command == executable
     task["cmd"] = (
-        f"{json.dumps(sys.executable)} -c "
+        f"'{sys.executable}' -c "
         '"import json, sys; print(json.dumps(sys.argv[1:]))" ' + arguments
     )
 

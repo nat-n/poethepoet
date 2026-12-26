@@ -1,6 +1,6 @@
 # Task Options Reference
 
-These options are available on every task type: `help`, `args`, `env`, `envfile`, `deps`, `uses`, `uses_env`, `cwd`, `verbosity`. Tasks defined inline in a `sequence`, `parallel` or `switch` can't set `args`, `deps`, `uses` or `uses_env`. The rest are type-specific:
+These options are available on every task type (inline subtasks are more limited, see `task-types.md`): `help`, `args`, `env`, `envfile`, `deps`, `uses`, `uses_env`, `cwd`, `verbosity`. The rest are type-specific:
 
 | Option | Task types |
 | --- | --- |

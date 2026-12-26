@@ -31,7 +31,7 @@ ls poe_tasks.toml poe_tasks.yaml poe_tasks.yml poe_tasks.json 2>/dev/null
 - **Existing project with `[tool.poe]` in pyproject.toml** → add to `pyproject.toml`
 - **Existing `poe_tasks.toml` or `poe_tasks.yaml`/`.yml`** → use that file
 - **New project with no poe config** → add `[tool.poe.tasks]` to `pyproject.toml`
-- **Complex task sets warranting separation** → create `poe_tasks.toml`, and set `include = "poe_tasks.toml"` under `[tool.poe]` in pyproject.toml. A standalone `poe_tasks.toml` works without this, but then poe doesn't detect uv or poetry, so set `executor = "uv"` (or `"poetry"`) in it
+- **Complex task sets warranting separation** → create `poe_tasks.toml`, and set `include = "poe_tasks.toml"` under `[tool.poe]` in pyproject.toml, which must then hold any global options other than `env` and `envfile`. A standalone `poe_tasks.toml` works without this, but then poe doesn't detect uv or poetry, so set `executor = "uv"` (or `"poetry"`) in it
 
 For standalone task files, you don't need the `[tool.poe]` namespace:
 
@@ -297,7 +297,7 @@ Key points:
 
 - Arg names use `_` prefix (private) — private args are **not** set as environment variables, so their values don't leak to subprocesses or shell tasks. The CLI flags drop the underscore: `--output-dir`, `--verbose`
 - The explicit call expression `main(_input_file, _output_dir, _verbose, _format)` is required because the `_`-prefixed poe arg names don't match the Python parameter names; passing positionally bridges this gap
-- `env.PYTHONPATH = "${POE_ROOT}/scripts"` makes `process` importable directly. It's only necessary if the directory name isn't a valid Python identifier (e.g. `data-scripts/`), otherwise `scripts.process:main` works without it (see below)
+- `env.PYTHONPATH = "${POE_ROOT}/scripts"` makes `process` importable directly. It's needed if the script imports its siblings (`import helper`) or the directory name isn't a valid Python identifier (e.g. `data-scripts/`), otherwise `scripts.process:main` works without it (see below)
 
 ### Simple script task (no args)
 

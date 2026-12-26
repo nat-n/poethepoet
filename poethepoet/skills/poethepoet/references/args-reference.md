@@ -160,7 +160,7 @@ args = [{ name = "_target", positional = true }]
 | `script` (with parens) | Explicitly in call: `"module:fn(_x, y=_y)"`                                        |
 | `script` (module form) | Re-emitted on the module's `sys.argv` (with defaults applied)                      |
 | `expr`                 | As Python variables: `name` is directly accessible                                 |
-| `sequence`/`parallel`  | Subtasks, inline or referenced, see them like a standalone task (private args included), except that an inline no-parens `script` gets no kwargs (name them in the call). To set a referenced task's own args, pass them explicitly: `"sub --flag ${_x}"`. Free args are forwarded via `$POE_EXTRA_ARGS` |
+| `sequence`/`parallel`  | Subtasks, inline or referenced, see them like a standalone task (private args included), except that a no-parens `script` gets no kwargs from them (name them in the call). To set a referenced task's own args, pass them explicitly: `'sub --flag "${_x}"'`. Free args are forwarded via `$POE_EXTRA_ARGS` |
 | `switch`               | Bare name in `control.expr`; each case sees them according to its own type, except that a no-parens `script` case gets no kwargs (name them in the call) |
 
 With declared args, `script` (callable or module form) and `expr` tasks also get them in `sys.argv`: each arg re-emitted from its parsed value with defaults applied (boolean flags only if passed), then any free args given after `--`. Pass `--` twice to forward a literal `--`. Without declared args, `sys.argv` holds the arguments as given.
@@ -192,7 +192,7 @@ sequence = [
 ]
 ```
 
-If the referenced task declares `args`, separate them: `"test -- $POE_EXTRA_ARGS"`. A `switch` that declares `args` passes free args to the selected case automatically.
+If the referenced task declares `args`, separate them: `"test -- $POE_EXTRA_ARGS"`. A `switch` that declares `args` passes free args to the selected case automatically, but also to a `cmd` control, where they break the match, so use an `expr` control.
 
 ---
 
@@ -229,7 +229,7 @@ args = [
 ]
 ```
 
-`--family web --stage dev` gives `web.dev`; `--stage dev` alone gives `dev`. `${_family:+.}` adds the separator only when a family was given, and `${_tag:+--tag "${_tag}"}` does the same for a whole optional flag.
+`--family web --stage dev` gives `web.dev`; `--stage dev` alone gives `dev`. `${_family:+.}` adds the separator only when a family was given, and `${_tag:+--tag "${_tag}"}` does the same for a whole optional flag. In a task reference (`ref`, sequence item, `deps`, `uses`) escape the inner quotes, or values containing spaces are split: `'sub ${_tag:+--tag \"${_tag}\"}'`.
 
 If the invocations differ by more than one or two args, use a `switch` on the deciding arg, or split into two tasks with their own args.
 
