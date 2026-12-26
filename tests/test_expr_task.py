@@ -367,3 +367,116 @@ def test_expr_lazy_env_var(run_poe):
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "(True, True)\n"
     assert result.stderr == ""
+
+
+def test_expr_alternate_operator_unset_var(temp_pyproject, run_poe):
+    """
+    An unset variable with the alternate value operator evaluates to an empty string
+    value, matching a set-but-empty variable rather than vanishing from source.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.ops]
+        expr = "(${POE_TEST_UNSET:-1}, ${POE_TEST_UNSET:+2})"
+
+        [tool.poe.tasks.fallback]
+        expr = "${POE_TEST_UNSET:+True} or False"
+
+        [tool.poe.tasks.pair]
+        expr = "(${POE_TEST_UNSET:+1}, ${POE_TEST_SET:+2})"
+        """)
+    result = run_poe("ops", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "(1, '')\n"
+    assert result.stderr == ""
+
+    result = run_poe("fallback", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "False\n"
+    assert result.stderr == ""
+
+    result = run_poe("fallback", cwd=project_path, env={"POE_TEST_UNSET": "1"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "True\n"
+    assert result.stderr == ""
+
+    result = run_poe("pair", cwd=project_path, env={"POE_TEST_SET": "x"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('', 2)\n"
+    assert result.stderr == ""
+
+
+def test_expr_nested_param_expansion_unset_var(temp_pyproject, run_poe):
+    """
+    A nested ${VAR} inside a :- or :+ operator argument evaluates to an empty string
+    when unset, rather than vanishing from the expression source.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.default-nested]
+        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER}} == ''"
+
+        [tool.poe.tasks.alt-nested]
+        expr = "${POE_TEST_OUTER:+${POE_TEST_INNER}} == ''"
+
+        [tool.poe.tasks.value-nested]
+        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER}}"
+        """)
+    result = run_poe("default-nested", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "True\n"
+    assert result.stderr == ""
+
+    result = run_poe("alt-nested", cwd=project_path, env={"POE_TEST_OUTER": "1"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "True\n"
+    assert result.stderr == ""
+
+    result = run_poe("value-nested", cwd=project_path, env={"POE_TEST_INNER": "val"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "val\n"
+    assert result.stderr == ""
+
+
+def test_expr_nested_operator_empty_var(temp_pyproject, run_poe):
+    """
+    Nested :- and :+ operators inspect the actual env value of the inner variable
+    rather than the __env.<name> placeholder string.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.nested-default]
+        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER:-42}}"
+
+        [tool.poe.tasks.nested-alt]
+        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER:+99}}"
+        """)
+    result = run_poe("nested-default", cwd=project_path, env={"POE_TEST_INNER": ""})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "42\n"
+    assert result.stderr == ""
+
+    result = run_poe(
+        "nested-default",
+        cwd=project_path,
+        env={"POE_TEST_OUTER": "", "POE_TEST_INNER": ""},
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "42\n"
+    assert result.stderr == ""
+
+    result = run_poe(
+        "nested-default",
+        cwd=project_path,
+        env={"POE_TEST_OUTER": "first", "POE_TEST_INNER": ""},
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "first\n"
+    assert result.stderr == ""
+
+    result = run_poe("nested-alt", cwd=project_path, env={"POE_TEST_INNER": ""})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "\n"
+    assert result.stderr == ""
+
+    result = run_poe("nested-alt", cwd=project_path, env={"POE_TEST_INNER": "1"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "99\n"
+    assert result.stderr == ""

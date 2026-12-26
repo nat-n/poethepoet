@@ -198,38 +198,30 @@ class ExprTask(PoeTask):
         that class with the required attributes later.
         """
 
-        from ..env.utils import SpyDict
         from ..helpers.parse import parse_template
         from ..helpers.parse.command import ParamExpansion
 
-        # Spy on access to the env, so that instead of replacing template ${keys} with
-        # the corresponding value, replace them with a python name and keep track of
-        # referenced env vars.
         accessed_vars: dict[str, str] = {}
 
-        def getitem_spy(obj: SpyDict, key: str, value: str):
-            accessed_vars[key] = value
-            return f"__env.{key}"
+        def resolve_param(node: ParamExpansion) -> str:
+            if argument := node.active_argument(env):
+                return "".join(
+                    resolve_param(element)
+                    if isinstance(element, ParamExpansion)
+                    else element.content
+                    for segment in argument.segments
+                    for element in segment
+                )
+            # An unset variable is still a string value, rather than nothing
+            if node.param_name not in accessed_vars:
+                accessed_vars[node.param_name] = env.get(node.param_name) or ""
+            return f"__env.{node.param_name}"
 
-        # The fallback resolves lazy variables such as POE_GIT_DIR on access
-        spy_env = SpyDict(env, getitem_spy=getitem_spy, fallback=env.get)
-        expression_parts = []
-        for node in parse_template(content, require_braces=True):
-            if not isinstance(node, ParamExpansion):
-                expression_parts.append(node.content)
-            elif node.operation is None:
-                # An unset variable is still a string value, rather than nothing
-                if spy_env.get(node.param_name) is None:
-                    accessed_vars[node.param_name] = ""
-                expression_parts.append(f"__env.{node.param_name}")
-            elif argument := node.active_argument(env):
-                # Whether an operator applies depends on the value of the variable,
-                # rather than the reference that the spy returns
-                expression_parts.append(argument.flatten(spy_env))
-            else:
-                expression_parts.append(spy_env.get(node.param_name, ""))
-
-        return "".join(expression_parts), accessed_vars
+        expression = "".join(
+            resolve_param(node) if isinstance(node, ParamExpansion) else node.content
+            for node in parse_template(content, require_braces=True)
+        )
+        return expression, accessed_vars
 
 
 def _get_import_names(imports: Iterable[str]) -> Iterator[str]:
