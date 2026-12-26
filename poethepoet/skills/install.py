@@ -44,7 +44,7 @@ def install_skill(skills_dir: Path | None = None, upgrade: bool = False) -> None
         if upgrade:
             if cmp >= 0:
                 status = "up to date" if cmp == 0 else f"newer ({existing})"
-                print(f"Installed skill is already {status} — skipping.")
+                print(f"Installed skill is already {status}, skipping.")
                 return
             print(f"Upgrading skill from {existing or 'unknown'} to {__version__}...")
         else:
