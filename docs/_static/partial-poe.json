@@ -1925,6 +1925,11 @@
     },
     "switch_task": {
       "additionalProperties": false,
+      "if": {
+        "additionalProperties": true,
+        "properties": { "capture_stdout": { "type": "string" } },
+        "required": ["capture_stdout"]
+      },
       "properties": {
         "args": { "$ref": "#/definitions/args_option" },
         "capture_stdout": {
@@ -2023,10 +2028,28 @@
         }
       },
       "required": ["control", "switch"],
+      "then": {
+        "additionalProperties": true,
+        "properties": {
+          "switch": {
+            "items": {
+              "additionalProperties": true,
+              "properties": { "parallel": false, "sequence": false },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        }
+      },
       "type": "object"
     },
     "switch_task_with_case": {
       "additionalProperties": false,
+      "if": {
+        "additionalProperties": true,
+        "properties": { "capture_stdout": { "type": "string" } },
+        "required": ["capture_stdout"]
+      },
       "properties": {
         "args": { "$ref": "#/definitions/args_option" },
         "capture_stdout": {
@@ -2146,6 +2169,19 @@
         }
       },
       "required": ["control", "switch"],
+      "then": {
+        "additionalProperties": true,
+        "properties": {
+          "switch": {
+            "items": {
+              "additionalProperties": true,
+              "properties": { "parallel": false, "sequence": false },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        }
+      },
       "type": "object"
     },
     "task_def": {

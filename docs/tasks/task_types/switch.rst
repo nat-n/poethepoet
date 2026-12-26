@@ -33,6 +33,10 @@ The following options are also accepted:
 **default** : ``Literal["pass", "fail"]`` :ref:`📖<Don't fail if there's no match>`
   Setting ``default =  "pass"`` will make the task succeed even if no case was matched to the value and there was no default case.
 
+.. warning::
+
+  A switch task with a case that runs a :doc:`sequence<../task_types/sequence>` or :doc:`parallel<../task_types/parallel>` task cannot use the ``capture_stdout`` option.
+
 
 Multiple values per case
 ------------------------
