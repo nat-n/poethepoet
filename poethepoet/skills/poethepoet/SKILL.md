@@ -14,7 +14,7 @@ Poethepoet (poe) is a Python task runner: teams define, document, and run dev ta
 Don't speculate — poe's behaviour is cheaply verifiable:
 
 - Docs: https://poethepoet.natn.io
-- Source: https://github.com/nat-n/poethepoet (`poethepoet/task/*.py` for the relevant type). If poethepoet is importable from the project env, `python -c "import poethepoet, os; print(os.path.dirname(poethepoet.__file__))"` finds the installed copy.
+- Source: `poethepoet/task/*.py` for the relevant type, at https://github.com/nat-n/poethepoet or in the installed copy (`python -c "import poethepoet; print(poethepoet.__file__)"` if the project env has it).
 - A 30-second probe in a throwaway `poe_tasks.toml` settles most questions.
 
 Verify, then state the answer plainly — no "I'll need to check" caveats on behaviour you can simply check.
@@ -31,7 +31,7 @@ poe 2>&1                                                  # list all tasks
 ls pyproject.toml poe_tasks.toml poe_tasks.yaml poe_tasks.yml poe_tasks.json 2>/dev/null  # find config
 ```
 
-Poe finds tasks in a supported config file in the working directory or any parent. In each directory the first match wins: `pyproject.toml` (only if it has a `[tool.poe]` table), then `poe_tasks.toml`, `.yaml`, `.yml`, `.json`. So any `[tool.poe]` table in pyproject.toml, even one with only global options, hides `poe_tasks.toml`; add `include = "poe_tasks.toml"` under it to use both.
+Poe uses the first config file it finds in the working directory, then in each parent: `pyproject.toml` (only if it configures `[tool.poe]`), then `poe_tasks.toml`, `.yaml`, `.yml`, `.json`. So poe config in pyproject.toml hides `poe_tasks.toml`, unless it sets `include = "poe_tasks.toml"`.
 
 **If `poe` is not in PATH:**
 
@@ -54,11 +54,11 @@ Don't update the skill or poethepoet yourself unless the user asks.
 ```bash
 poe                         # list all tasks with descriptions
 poe <task>                  # run a task
-poe <task> -x --extra-flag  # task without declared args: extra args are forwarded as-is
+poe <task> -x --extra-flag  # cmd task without declared args: extra args are appended
 poe <task> --named-arg val  # named args (if the task defines them)
-poe <task> --named-arg val -- -x  # task with declared args: free args go after --
+poe <task> --arg val -- -x  # task with declared args: extra args go after --
 poe -d <task>               # dry run: show the command without running it
-poe -C /path <task>         # use the project at /path; unlike cd, no parent-dir search
+poe -C /path <task>         # use the project (or config file) at /path
 poe -v <task>               # verbose
 ```
 
@@ -102,13 +102,13 @@ help = "Run the test suite"
 args = [{ name = "markers", options = ["-m"], help = "pytest marker expression" }]
 ```
 
-`poe test -m "not slow"` runs `pytest -m 'not slow'`, and plain `poe test` runs `pytest`. `:+` emits the flag only when the arg is set, and the quotes keep a value with spaces as one argument. Once a task declares `args`, other flags must follow `--`: `poe test -m slow -- -x`.
+`poe test -m "not slow"` runs `pytest -m 'not slow'`, and plain `poe test` runs `pytest`. `:+` emits the flag only when the arg is set, and the quotes keep a value with spaces as one argument.
 
-**Extra args forwarded through a sequence** (only subtasks that name `$POE_EXTRA_ARGS` receive them):
+**Extra args forwarded through a sequence** (only subtasks that name `$POE_EXTRA_ARGS` receive them, after `--` if the subtask declares `args`, like `test` above):
 
 ```toml
 [tool.poe.tasks.check]
-sequence = ["lint $POE_EXTRA_ARGS", "test $POE_EXTRA_ARGS"]
+sequence = ["lint $POE_EXTRA_ARGS", "test -- $POE_EXTRA_ARGS"]
 help = "Run checks, forwarding extra args to subtasks"
 ```
 

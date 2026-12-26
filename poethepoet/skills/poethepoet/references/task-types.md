@@ -33,10 +33,12 @@ debug_flag = "server ${DEBUG:+--debug}"
 - `empty_glob = "fail"` — fail the task if pattern matches nothing
 - `empty_glob = "pass"` — pass pattern through unchanged (default)
 
-**Extra args**: Free args are auto-appended (see `args-reference.md` for when `--` is needed). Use `$POE_EXTRA_ARGS` for explicit placement:
+**Extra args**: Free args are auto-appended (see `args-reference.md` for when `--` is needed). To place them elsewhere, pass `$POE_EXTRA_ARGS` through a `ref`, since a `cmd` body splits args that contain spaces:
 
 ```toml
-cmd = "pytest $POE_EXTRA_ARGS --cov=src"  # extra args before --cov, not after
+[tool.poe.tasks]
+_pytest = "pytest"
+test.ref = "_pytest $POE_EXTRA_ARGS --cov=src"  # extra args before --cov, not after
 ```
 
 ---
@@ -350,7 +352,7 @@ Use when: outputting computed values, platform checks, file counts, or lightweig
 
 > The `${AWS_REGION}` form is the arg's string form rather than its typed value: `'2'` rather than `2`, and `''` for a false boolean or an unset arg (the bare name gives `False` / `None`).
 
-**Unset env vars.** An unset `${VAR}` is an empty string, so `expr = "${VIRTUAL_ENV}.endswith('.venv')"` gives `False` when no venv is active.
+**Unset env vars.** An unset `${VAR}` is an empty string, so `expr = "${CI} == 'true'"` gives `False` when `CI` isn't set.
 
 See `args-reference.md` for the full per-task-type table.
 
@@ -369,9 +371,9 @@ help = "Count hidden files in the project root"
 
 ```toml
 [tool.poe.tasks.check-venv]
-expr = "${VIRTUAL_ENV}.endswith('.venv')"
+expr = "sys.prefix != sys.base_prefix"
 assert = true
-help = "Verify the correct virtualenv is active"
+help = "Verify that tasks run in a virtualenv"
 ```
 
 **Options**:

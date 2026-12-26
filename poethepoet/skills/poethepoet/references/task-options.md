@@ -1,11 +1,11 @@
 # Task Options Reference
 
-These options are available on every task type: `help`, `args`, `env`, `envfile`, `deps`, `uses`, `uses_env`, `cwd`, `verbosity`. The rest are type-specific:
+These options are available on every task type: `help`, `args`, `env`, `envfile`, `deps`, `uses`, `uses_env`, `cwd`, `verbosity`. Tasks defined inline in a `sequence`, `parallel` or `switch` can't set `args`, `deps`, `uses` or `uses_env`. The rest are type-specific:
 
 | Option | Task types |
 | --- | --- |
-| `executor` | all except `ref` |
-| `capture_stdout` | all except `sequence` and `parallel` |
+| `executor` | `cmd`, `script`, `shell`, `expr` (ignored on `sequence`, `parallel` and `switch`, so set it on their subtasks) |
+| `capture_stdout` | all except `sequence` and `parallel` (or a `ref` or `switch` that runs one) |
 | `ignore_fail` | all except `switch` (`ref`: `true`/`false` only) |
 | `use_exec` | `cmd`, `script`, `expr` |
 | `empty_glob` | `cmd` |
@@ -34,7 +34,7 @@ These are especially useful for optional feature flags, environment-specific pat
 cmd = "server --port ${_port:-8080} ${_debug:+--debug}"
 env.DATA_DIR = "${XDG_DATA_HOME:-${HOME}/.local/share}/myapp"
 cwd = "${SUBPROJECT:-client}"
-args = ["_port", "_debug"]
+args = ["_port", { name = "_debug", type = "boolean" }]
 ```
 
 `cmd` task bodies additionally support glob expansion. Expansion in unquoted and double-quoted `envfile` values follows the same rules, and also expands bare `$VAR`, with in-file definitions taking precedence over the base environment. A `$` that isn't followed by a name or `{` (e.g. `$1`, `$$`, a trailing `$`) is kept literally. To keep a value exactly as written, such as a password hash, single-quote it (`'pa$word'`) or escape the `$` (`\$`).
@@ -209,7 +209,7 @@ The rules that follow from this:
 - **Invocation strings are expanded when the graph is built**, from the task's args and env, before any upstream task has run. So a value produced by `uses` or `uses_env` cannot be used in a sibling entry:
 
   ```toml
-  # ❌ ${_stack} is still empty when the _kms-key invocation is expanded; no error is raised
+  # ❌ ${_stack} is still empty when the _kms-key invocation is expanded, so this fails with "expected one argument"
   uses = { _stack = "_stack-name --stage ${_stage}", _key = "_kms-key --stack ${_stack}" }
 
   # ✅ move the inner dependency onto the task that needs it (as _kms-key does above)
@@ -281,7 +281,7 @@ cmd = "python --version"
 capture_stdout = "build_info.txt"
 ```
 
-Relative paths resolve against the project root (not `cwd`), and an existing file is overwritten. Use `/dev/null` to discard output entirely. A task with `capture_stdout` can't be used via `uses`, and can't set `use_exec`.
+Relative paths resolve against the project root (not `cwd`), and an existing file is overwritten. Use `/dev/null` to discard output entirely. A task with `capture_stdout` can't be used via `uses` or `uses_env`.
 
 ---
 
@@ -301,7 +301,7 @@ verbosity = -1   # suppress poe's output header for this task
 
 Allow the task to fail without aborting the parent sequence/parallel.
 
-For `cmd`/`shell`/`script`/`expr` tasks (`ref` accepts only `true`/`false`):
+For `cmd`/`shell`/`script`/`expr` tasks:
 
 ```toml
 ignore_fail = true       # ignore any non-zero exit code
@@ -318,7 +318,7 @@ For `sequence`/`parallel` tasks:
 ## use_exec
 
 Replace the poe process with the task's process (Unix only, has no effect on Windows).
-Only for `cmd`, `script` and `expr` tasks. The task can have `deps`, but can't itself be referenced by other tasks (sequence, parallel, ref, `deps`, `uses`), and can't set `capture_stdout`.
+The task can have `deps`, but can't be part of another task or set `capture_stdout`.
 
 ```toml
 [tool.poe.tasks.serve]

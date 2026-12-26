@@ -160,7 +160,7 @@ args = [{ name = "_target", positional = true }]
 | `script` (with parens) | Explicitly in call: `"module:fn(_x, y=_y)"`                                        |
 | `script` (module form) | Re-emitted on the module's `sys.argv` (with defaults applied)                      |
 | `expr`                 | As Python variables: `name` is directly accessible                                 |
-| `sequence`/`parallel`  | Subtasks, inline or referenced, see them like a standalone task (private args included). To set a referenced task's own args, pass them explicitly: `"sub --flag ${_x}"`. Free args are forwarded via `$POE_EXTRA_ARGS` |
+| `sequence`/`parallel`  | Subtasks, inline or referenced, see them like a standalone task (private args included), except that an inline no-parens `script` gets no kwargs (name them in the call). To set a referenced task's own args, pass them explicitly: `"sub --flag ${_x}"`. Free args are forwarded via `$POE_EXTRA_ARGS` |
 | `switch`               | Bare name in `control.expr`; each case sees them according to its own type, except that a no-parens `script` case gets no kwargs (name them in the call) |
 
 With declared args, `script` (callable or module form) and `expr` tasks also get them in `sys.argv`: each arg re-emitted from its parsed value with defaults applied (boolean flags only if passed), then any free args given after `--`. Pass `--` twice to forward a literal `--`. Without declared args, `sys.argv` holds the arguments as given.
@@ -176,12 +176,12 @@ With declared args, `script` (callable or module form) and `expr` tasks also get
 
 How they're available:
 
-- **`cmd` tasks**: Auto-appended to the command. Use `$POE_EXTRA_ARGS` for explicit placement
-- **`shell` tasks**: Only via `$POE_EXTRA_ARGS`; a script that doesn't reference it drops them. It's a shell-quoted string, so `pytest $POE_EXTRA_ARGS` splits quoted args apart; use `eval "pytest $POE_EXTRA_ARGS"` to pass them intact
+- **`cmd` tasks**: Auto-appended to the command, so put fixed flags first. If the command references `$POE_EXTRA_ARGS` they go there instead, but args containing spaces are split apart
+- **`shell` tasks**: Only via `$POE_EXTRA_ARGS`, otherwise dropped. It's a shell-quoted string, so use `eval "pytest $POE_EXTRA_ARGS"` to keep args containing spaces intact
 - **`script`/`expr` tasks**: Available as `_extra_args` (a `list[str]`)
-- **`ref` tasks**: Auto-appended to the referenced task's invocation
+- **`ref` tasks**: Auto-appended to the referenced task's invocation, or placed with `$POE_EXTRA_ARGS`, which keeps args containing spaces intact here
 
-**Forwarding to subtasks** — only subtasks that explicitly reference `$POE_EXTRA_ARGS`, in the item or in their own definition, receive free args:
+**Forwarding to subtasks** — only subtasks that explicitly reference `$POE_EXTRA_ARGS` (or `_extra_args` in script/expr tasks), in the item or in their own definition, receive free args:
 
 ```toml
 [tool.poe.tasks.check]
@@ -191,6 +191,8 @@ sequence = [
   "build"                   # does NOT receive free args
 ]
 ```
+
+If the referenced task declares `args`, separate them: `"test -- $POE_EXTRA_ARGS"`. A `switch` that declares `args` passes free args to the selected case automatically.
 
 ---
 
@@ -227,7 +229,7 @@ args = [
 ]
 ```
 
-`--family web --stage dev` gives `web.dev`; `--stage dev` alone gives `dev`. `${_family:+.}` adds the separator only when a family was given, and `${_tag:+--tag ${_tag}}` does the same for a whole optional flag.
+`--family web --stage dev` gives `web.dev`; `--stage dev` alone gives `dev`. `${_family:+.}` adds the separator only when a family was given, and `${_tag:+--tag "${_tag}"}` does the same for a whole optional flag.
 
 If the invocations differ by more than one or two args, use a `switch` on the deciding arg, or split into two tasks with their own args.
 

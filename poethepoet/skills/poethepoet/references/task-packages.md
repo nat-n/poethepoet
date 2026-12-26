@@ -34,9 +34,7 @@ include_script = "poethepoet_tasks:tasks"
 include_script = "poethepoet_tasks.tasks:tasks(exclude_tags=['black', 'task-style'])"
 ```
 
-The generated `check` task only leaves out a step whose `task-<name>` tag is excluded. Filtering a step out any other way (by a tool tag like `black`, or by `include_tags`) leaves `check` referencing a missing task, and poe rejects the whole config. So exclude the step's `task-<name>` tag as well, as above. Run `poe` after changing a filter to confirm it loads.
-
-`include_script` also takes a list, or tables with `script`, `cwd` and `executor` keys (`[[tool.poe.include_script]]`). It only works in the main config file; it is ignored in files loaded via `include`.
+The generated `check` task keeps a step unless its `task-<name>` tag is excluded, and poe rejects the whole config if that step was filtered out some other way. So exclude `task-style` along with `black`, as above, or exclude `check` itself: `tasks(include_tags=['task-test'], exclude_tags=['task-check'])` loads only the test task.
 
 **Override tool config via env:**
 
@@ -50,7 +48,7 @@ Pin to a specific version — available tasks can change between releases.
 
 You can see example how the provided tasks are defined [here](https://raw.githubusercontent.com/nat-n/poethepoet-tasks/refs/heads/main/src/poethepoet_tasks/tasks.py) which is also a good example of how to use TaskCollection.
 
-**Tip**: include_script just loads the referenced python function from the project environment and executes it, expecting to get back a JSON structure matching how tasks are usually defined. You can do the same if necessary to debug generated tasks.
+**Tip**: include_script just loads the referenced python function from the project environment and executes it, expecting to get back a JSON structure matching how tasks are usually defined. You can do the same if necessary to debug generated tasks. It also takes a list of strings or tables (`script`, `cwd`, `executor`), and is ignored in files loaded via `include`.
 
 ---
 
