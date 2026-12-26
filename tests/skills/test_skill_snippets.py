@@ -15,6 +15,7 @@ reason, keyed by a substring that identifies the block.
 from __future__ import annotations
 
 import json
+import sys
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -255,9 +256,45 @@ def _validate_snippet(content: str, project_dir: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("content", "invalid_variable"),
+    [
+        pytest.param('expr = "len(_extra_args)"', None, id="expr-extra-args"),
+        pytest.param(
+            'script = "builtins:print(_extra_args)"', None, id="script-extra-args"
+        ),
+        pytest.param('script = "builtins:print(_dry_run)"', None, id="script-dry-run"),
+        pytest.param('expr = "_value"', None, id="expr-declared-arg"),
+        pytest.param(
+            'script = "builtins:print(_value)"', None, id="script-declared-arg"
+        ),
+        pytest.param('expr = "missing_var"', "missing_var", id="expr-unknown-name"),
+        pytest.param(
+            'script = "builtins:print(missing_var)"',
+            "missing_var",
+            id="script-unknown-name",
+        ),
+        pytest.param('expr = "_dry_run"', "_dry_run", id="expr-has-no-dry-run"),
+        pytest.param(
+            'expr = "${UNSET:-missing_var}"', "missing_var", id="env-fallback"
+        ),
+    ],
+)
+def test_python_snippet_variable_scope(
+    content: str, invalid_variable: str | None, tmp_path: Path
+):
+    from poethepoet.exceptions import ExpressionParseError
+
+    snippet = '[tool.poe.tasks.example]\nargs = ["_value"]\n' + content
+    if invalid_variable:
+        with pytest.raises(ExpressionParseError, match=invalid_variable):
+            _validate_snippet(snippet, tmp_path)
+    else:
+        _validate_snippet(snippet, tmp_path)
+
+
+@pytest.mark.parametrize(
     "wrapper",
     [
-        "{content}",
         "sequence = [{{ {content} }}]",
         "parallel = [{{ {content} }}]",
         'control.expr = "1"\nswitch = [{{ case = "1", {content} }}]',
@@ -265,39 +302,24 @@ def _validate_snippet(content: str, project_dir: Path) -> None:
         'control.expr = "1"\n'
         "switch = [{{ sequence = [{{ parallel = [{{ {content} }}] }}] }}]",
     ],
-    ids=["standalone", "sequence", "parallel", "case", "control", "nested"],
+    ids=["sequence", "parallel", "case", "control", "deeply-nested"],
 )
-@pytest.mark.parametrize(
-    ("content", "invalid_variable"),
-    [
-        ('expr = "len(_extra_args)"', None),
-        ('script = "builtins:print(_extra_args)"', None),
-        ('script = "builtins:print(_dry_run)"', None),
-        ('expr = "_value"', None),
-        ('script = "builtins:print(_value)"', None),
-        ('expr = "missing_var"', "missing_var"),
-        ('script = "builtins:print(missing_var)"', "missing_var"),
-        ('expr = "_dry_run"', "_dry_run"),
-        ('expr = "${UNSET:-missing_var}"', "missing_var"),
-    ],
-)
-def test_python_snippet_variable_scope(
-    wrapper: str, content: str, invalid_variable: str | None, tmp_path: Path
+def test_nested_python_snippets_are_checked_with_inherited_args(
+    wrapper: str, tmp_path: Path
 ):
     """
-    Check Python variable scope through nested tasks, including inherited args
-    and framework variables, while still rejecting unknown names.
+    Every traversal path must both reject unknown names and preserve parent args.
     """
     from poethepoet.exceptions import ExpressionParseError
 
-    snippet = '[tool.poe.tasks.example]\nargs = ["_value"]\n' + wrapper.format(
-        content=content
+    prefix = '[tool.poe.tasks.example]\nargs = ["_value"]\n'
+    with pytest.raises(ExpressionParseError, match="missing_var"):
+        _validate_snippet(
+            prefix + wrapper.format(content='expr = "missing_var"'), tmp_path
+        )
+    _validate_snippet(
+        prefix + wrapper.format(content='script = "builtins:print(_value)"'), tmp_path
     )
-    if invalid_variable:
-        with pytest.raises(ExpressionParseError, match=invalid_variable):
-            _validate_snippet(snippet, tmp_path)
-    else:
-        _validate_snippet(snippet, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -317,9 +339,17 @@ def test_python_snippet_variable_scope(
     ],
     ids=["project", "task", "sequence", "parallel", "case", "control"],
 )
-@pytest.mark.parametrize("expression", ["${ENABLED:+1}", "1${ENABLED:++missing_var}"])
+@pytest.mark.parametrize(
+    ("expression", "invalid_variable"),
+    [
+        pytest.param("${ENABLED:+1}", None, id="valid-selected-branch"),
+        pytest.param(
+            "1${ENABLED:++missing_var}", "missing_var", id="invalid-selected-branch"
+        ),
+    ],
+)
 def test_python_snippet_uses_configured_env(
-    snippet: str, expression: str, tmp_path: Path
+    snippet: str, expression: str, invalid_variable: str | None, tmp_path: Path
 ):
     """
     Validate the branch selected by configured env, including inherited values.
@@ -327,8 +357,8 @@ def test_python_snippet_uses_configured_env(
     from poethepoet.exceptions import ExpressionParseError
 
     content = snippet.format(expression=expression)
-    if "missing_var" in expression:
-        with pytest.raises(ExpressionParseError, match="missing_var"):
+    if invalid_variable:
+        with pytest.raises(ExpressionParseError, match=invalid_variable):
             _validate_snippet(content, tmp_path)
     else:
         _validate_snippet(content, tmp_path)
@@ -383,3 +413,60 @@ def test_skipped_snippets_each_match_one_block():
             f"Skip entry {(skip_file, marker)!r} ({reason}) should match exactly one "
             f"toml block, but matched lines {matches}"
         )
+
+
+def _documented_config(file_name: str, marker: str) -> dict[str, Any]:
+    """
+    Select the actual example, so edits to its behavior are exercised by the test.
+    """
+    matches = [
+        content
+        for name, _, content in TOML_BLOCKS
+        if name == file_name and marker in content
+    ]
+    assert len(matches) == 1, f"Expected one example matching {file_name}: {marker}"
+    return tomllib.loads(matches[0])["tool"]["poe"]
+
+
+def _record_command_args(task: dict[str, Any], executable: str) -> None:
+    """
+    Replace only the external executable; keep the example's argument expansion.
+    """
+    command, _, arguments = task["cmd"].partition(" ")
+    assert command == executable
+    task["cmd"] = (
+        f"{json.dumps(sys.executable)} -c "
+        '"import json, sys; print(json.dumps(sys.argv[1:]))" ' + arguments
+    )
+
+
+@pytest.mark.parametrize(
+    ("cli_args", "expected_args"),
+    [
+        pytest.param([], [], id="no-marker"),
+        pytest.param(["-m", "not slow"], ["-m", "not slow"], id="marker-with-spaces"),
+    ],
+)
+def test_documented_marker_arg_reaches_pytest(
+    cli_args, expected_args, tmp_path, run_poe
+):
+    config = _documented_config("SKILL.md", "[tool.poe.tasks.test]")
+    _record_command_args(config["tasks"]["test"], "pytest")
+    (tmp_path / "poe_tasks.json").write_text(json.dumps(config), encoding="utf-8")
+    result = run_poe("-e", "simple", "test", *cli_args, cwd=tmp_path)
+    assert result.code == 0, result.capture
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == expected_args
+
+
+def test_documented_uses_captures_script_return_value(tmp_path, run_poe):
+    config = _documented_config("task-options.md", "[tool.poe.tasks._get-version]")
+    _record_command_args(config["tasks"]["tag"], "git")
+    (tmp_path / "version.py").write_text(
+        'def get():\n    return "1.2.3"\n', encoding="utf-8"
+    )
+    (tmp_path / "poe_tasks.json").write_text(json.dumps(config), encoding="utf-8")
+    result = run_poe("-e", "simple", "tag", cwd=tmp_path)
+    assert result.code == 0, result.capture
+    assert result.stderr == ""
+    assert json.loads(result.stdout) == ["tag", "v1.2.3"]

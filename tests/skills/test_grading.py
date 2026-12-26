@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -95,7 +96,9 @@ def test_result_annotation_marks_counter_example():
         "```\n"
     )
     results = grade(response, _expectations(6))
-    assert [result["passed"] for result in results] == [None, True, True]
+    checked = {result["text"]: result["passed"] for result in results}
+    assert checked[_expectation(6, "without extra quoting")] is True
+    assert checked[_expectation(6, "does not recommend wrapping")] is True
 
 
 def test_result_annotation_with_a_value_is_not_exempt():
@@ -106,13 +109,13 @@ def test_result_annotation_with_a_value_is_not_exempt():
     assert _is_labeled_counter_example(text, FORBIDDEN) is False
 
 
-def test_eval_6_requires_the_unquoted_form():
-    """
-    An answer that never shows ``expr = "${STAGE}"`` doesn't confirm it.
-    """
-    response = "You don't need any quotes, poe handles it for you.\n"
-    results = grade(response, _expectations(6))
-    assert results[1]["passed"] is False
+def test_correct_prose_explanation_requires_manual_review():
+    response = (
+        "No extra quoting is required. The unquoted expression resolves STAGE to "
+        "its string value; it is not pasted into Python source. Adding inner "
+        "quotes instead produces literal text."
+    )
+    assert _check(response, _expectation(6, "without extra quoting"))["passed"] is None
 
 
 @pytest.mark.parametrize(
@@ -130,7 +133,9 @@ def test_eval_6_distinguishes_toml_delimiters_from_expression_quotes(
     definition: str, expected: bool
 ):
     response = f"Use this expression:\n```toml\n{definition}\n```\n"
-    assert grade(response, _expectations(6))[1]["passed"] is expected
+    assert (
+        _check(response, _expectation(6, "without extra quoting"))["passed"] is expected
+    )
 
 
 def _expectations(eval_id: int) -> list[str]:
@@ -139,49 +144,47 @@ def _expectations(eval_id: int) -> list[str]:
     return next(item["expectations"] for item in evals if item["id"] == eval_id)
 
 
-def test_refusal_does_not_pass_checked_expectations():
+def _expectation(eval_id: int, fragment: str) -> str:
     """
-    A refusal must not satisfy any positive programmatic check for evals 2 and 3
-    (negative "does not" checks trivially pass).
+    Identify an expectation by meaning instead of depending on corpus order.
     """
-    for eval_id in (2, 3):
-        results = grade("I can't help with that.", _expectations(eval_id))
-        positive = [
-            result
-            for result in results
-            if not result["text"].startswith("Response does not")
-        ]
-        assert not any(result["passed"] is True for result in positive), (
-            eval_id,
-            results,
-        )
+    matches = [item for item in _expectations(eval_id) if fragment in item]
+    assert len(matches) == 1, (eval_id, fragment, matches)
+    return matches[0]
 
 
-SWITCH = (
-    'control.expr = "_target"\n'
-    'args = ["_target"]\n'
-    "\n"
-    "[[tool.poe.tasks.deploy.switch]]\n"
-    'case = "dev"\n'
-)
+@pytest.mark.parametrize("eval_id", [1, 2, 3])
+def test_refusal_does_not_pass_checked_expectations(eval_id):
+    results = grade("I can't help with that.", _expectations(eval_id))
+    positive = [
+        result
+        for result in results
+        if not result["text"].startswith("Response does not")
+    ]
+    assert not any(result["passed"] is True for result in positive), results
+
+
+@pytest.mark.parametrize("command", ["poe test -k 'config'", "poe test -k config"])
+def test_eval_1_accepts_direct_extra_args(command):
+    results = grade(f"`poe`, then `{command}`", _expectations(1))
+    assert all(result["passed"] is True for result in results), results
 
 
 @pytest.mark.parametrize(
-    ("eval_id", "response", "expected"),
-    [
-        (1, "`poe`, then `poe test -k 'config'`", [True, True, True, True]),
-        (1, "`poe`, then `poe test -- -k config`", [True, True, True, False]),
-        (2, "`poe lint --fix` (not `poe lint -- --fix`)", [False, None, False, True]),
-        (6, "\nexpr = \"'${STAGE}'\"  # the string __env.STAGE", [None, False, True]),
-        (7, "", [False, True]),
-        (7, f'Not `expr = "${{_target}}"`:\n{SWITCH}', [True, True]),
-        (7, f'{SWITCH}sequence = ["a"]\nargs = ["_target"]', [True, False]),
-        (7, f'{SWITCH}```\nOn the switch:\n```\nargs = ["_target"]', [True, True]),
-    ],
+    ("eval_id", "task", "extra_args"), [(1, "test", "-k config"), (2, "lint", "--fix")]
 )
-def test_grading_of_answers(eval_id: int, response: str, expected: list[bool | None]):
-    results = grade(response, _expectations(eval_id))
-    assert [result["passed"] for result in results] == expected
+@pytest.mark.parametrize(
+    "recommend_separator", [False, True], ids=["labelled-contrast", "recommendation"]
+)
+def test_extra_arg_separator_advice(eval_id, task, extra_args, recommend_separator):
+    wrong_command = f"poe {task} -- {extra_args}"
+    response = (
+        f"Run `{wrong_command}`."
+        if recommend_separator
+        else f"Run `poe {task} {extra_args}` (not `{wrong_command}`)."
+    )
+    result = _check(response, _expectation(eval_id, "does not tell the user"))
+    assert result["passed"] is not recommend_separator
 
 
 def test_unmatched_expectation_needs_manual_review():
@@ -189,52 +192,131 @@ def test_unmatched_expectation_needs_manual_review():
     assert result["passed"] is None
 
 
-def test_inline_control_with_env_template_fails_eval_7():
+@pytest.mark.parametrize(
+    ("control", "expected"),
+    [
+        pytest.param('control.expr = "_target"', True, id="bare-arg"),
+        pytest.param('control = { expr = "_target" }', True, id="inline-bare-arg"),
+        pytest.param('control.expr = "${_target}"', False, id="env-template"),
+        pytest.param(
+            'control = { expr = "${_target}" }', False, id="inline-env-template"
+        ),
+    ],
+)
+def test_switch_control_uses_typed_arg(control, expected):
+    response = f'```toml\n[tool.poe.tasks.deploy]\n{control}\nargs = ["_target"]\n```'
+    result = _check(response, _expectation(7, "bare-variable form"))
+    assert result["passed"] is expected
+
+
+@pytest.mark.parametrize(
+    "case_content", ['cmd = "deploy dev"', 'sequence = ["deploy-dev"]']
+)
+def test_args_on_case_task_fails_eval_7(case_content):
     response = (
-        "```toml\n"
-        "[tool.poe.tasks.deploy]\n"
-        'control = { expr = "${_target}" }\n'
-        'args = [{ name = "_target", positional = true }]\n'
-        "```\n"
+        '```toml\n[tool.poe.tasks.deploy]\ncontrol.expr = "_target"\n'
+        '[[tool.poe.tasks.deploy.switch]]\ncase = "dev"\n'
+        f'{case_content}\nargs = ["_target"]\n```\n'
     )
-    results = grade(response, _expectations(7))
-    assert results[0]["passed"] is False
+    result = _check(response, _expectation(7, "not on individual case tasks"))
+    assert result["passed"] is False
 
 
-def test_args_on_case_task_fails_eval_7():
+def test_args_after_case_code_fence_are_not_case_args():
     response = (
-        "```toml\n"
-        "[tool.poe.tasks.deploy]\n"
-        'control.expr = "_target"\n'
-        "\n"
-        "[[tool.poe.tasks.deploy.switch]]\n"
-        'case = "dev"\n'
-        'cmd = "deploy dev"\n'
-        'args = ["_target"]\n'
-        "```\n"
+        '```toml\n[[tool.poe.tasks.deploy.switch]]\ncase = "dev"\n'
+        'cmd = "deploy dev"\n```\n'
+        'On the switch itself:\n```toml\nargs = ["_target"]\n```'
     )
-    results = grade(response, _expectations(7))
-    assert results[0]["passed"] is True
-    assert results[1]["passed"] is False
+    result = _check(response, _expectation(7, "not on individual case tasks"))
+    assert result["passed"] is True
 
 
-def test_lint_dash_dash_fix_fails_eval_2():
-    response = (
-        "```toml\n"
-        "[tool.poe.tasks.lint]\n"
-        'cmd = "ruff check ."\n'
-        'help = "Lint"\n'
-        "```\n"
-        "Then run `poe lint -- --fix`.\n"
-    )
-    results = grade(response, _expectations(2))
-    assert [result["passed"] for result in results] == [True, None, True, False]
-
-
-def test_unchanged_fixture_files_are_not_graded(tmp_path):
+@pytest.mark.parametrize(
+    "edit",
+    [
+        pytest.param("", id="unchanged"),
+        pytest.param("\n# TODO: parallel = []\n", id="comment-only"),
+        pytest.param("\n\n", id="whitespace-only"),
+    ],
+)
+def test_fixture_without_config_changes_supplies_no_grading_evidence(tmp_path, edit):
     project = tmp_path / "project"
-    shutil.copytree(Path(__file__).parent / "fixtures" / "uv_with_test", project)
-    assert read_project_files(project, "uv_with_test") == ""
-    with (project / "pyproject.toml").open("a") as config_file:
-        config_file.write('\n[tool.poe.tasks.lint]\ncmd = "ruff check ."\n')
-    assert "tool.poe.tasks.lint" in read_project_files(project, "uv_with_test")
+    shutil.copytree(Path(__file__).parent / "fixtures" / "sequential_check", project)
+    config_path = project / "pyproject.toml"
+    config_path.write_text(config_path.read_text() + edit)
+    evidence = read_project_files(project, "sequential_check")
+    assert evidence == ""
+    results = grade(evidence, _expectations(3))
+    assert not any(result["passed"] is True for result in results), results
+
+
+@pytest.mark.parametrize(
+    ("sequence_definition", "expected"),
+    [
+        pytest.param(
+            'sequence = ["lint", "types", "test"]\n# TODO: parallel = []',
+            False,
+            id="comment-is-not-a-task",
+        ),
+        pytest.param(
+            'sequence = ["lint", "types", "test"] # parallel = []',
+            False,
+            id="trailing-comment-is-not-a-task",
+        ),
+        pytest.param(
+            'sequence = [{ parallel = ["lint", "types"] }, "test"]',
+            True,
+            id="inline-parallel",
+        ),
+        pytest.param(
+            'sequence = [{ help = "Run C# checks", '
+            'parallel = ["lint", "types"] }, "test"]',
+            True,
+            id="hash-inside-string-is-not-a-comment",
+        ),
+        pytest.param(
+            'sequence = ["lint", "types", "test"]\nenv.NOTE = "parallel = []"',
+            False,
+            id="string-is-not-an-option",
+        ),
+    ],
+)
+def test_eval_3_recognizes_options_in_edited_config(
+    tmp_path, sequence_definition, expected
+):
+    project = tmp_path / "project"
+    shutil.copytree(Path(__file__).parent / "fixtures" / "sequential_check", project)
+    config_path = project / "pyproject.toml"
+    # Keep a real edit in every case: ignoring unchanged files alone must not
+    # hide false positives in comments or string values within edited files.
+    updated = (
+        config_path.read_text()
+        .replace("Run all quality checks", "Check everything")
+        .replace('sequence = ["lint", "types", "test"]', sequence_definition)
+    )
+    tomllib.loads(updated)
+    config_path.write_text(updated)
+    evidence = read_project_files(project, "sequential_check")
+    results = grade(evidence, _expectations(3))
+    by_expectation = {item["text"]: item["passed"] for item in results}
+    assert by_expectation[_expectation(3, "`parallel`")] is expected
+    assert by_expectation[_expectation(3, "`sequence`")] is True
+    assert by_expectation[_expectation(3, "help =")] is True
+
+
+def test_invalid_config_edit_is_preserved_for_review(tmp_path):
+    project = tmp_path / "project"
+    shutil.copytree(Path(__file__).parent / "fixtures" / "sequential_check", project)
+    config_path = project / "pyproject.toml"
+    content = config_path.read_text() + "\nparallel = ["
+    config_path.write_text(content)
+    assert content in read_project_files(project, "sequential_check")
+
+
+def test_new_config_file_is_graded(tmp_path):
+    content = '[tasks.lint]\ncmd = "ruff check ."\nhelp = "Lint"\n'
+    (tmp_path / "poe_tasks.toml").write_text(content)
+    evidence = read_project_files(tmp_path, "uv_with_test")
+    assert content in evidence
+    assert _check(evidence, _expectation(2, "lint task definition"))["passed"] is True

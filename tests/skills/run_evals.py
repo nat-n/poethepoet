@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -120,9 +121,10 @@ def read_project_files(project_dir: Path, fixture: str | None = None) -> str:
     """
     Read poe config files written by Claude during the eval.
 
-    If *fixture* is given, files identical to the fixture's copy are left out,
-    so that grading only sees what the agent changed (otherwise content already
-    in the fixture, like `help =` lines, satisfies expectations by itself).
+    If *fixture* is given, unchanged files are left out. TOML is compared by
+    parsed value so whitespace and comments do not make an unchanged config
+    eligible for grading. Changed files are included in full, since existing
+    options (such as help text) can still be part of a correct revised task.
     """
     parts = []
     for name in [
@@ -136,8 +138,17 @@ def read_project_files(project_dir: Path, fixture: str | None = None) -> str:
             continue
         content = path.read_text()
         original = _FIXTURES_PATH / fixture / name if fixture else None
-        if original and original.exists() and original.read_text() == content:
-            continue
+        if original and original.exists():
+            original_content = original.read_text()
+            if original_content == content:
+                continue
+            if path.suffix == ".toml":
+                try:
+                    if tomllib.loads(original_content) == tomllib.loads(content):
+                        continue
+                except tomllib.TOMLDecodeError:
+                    # Keep invalid edits visible in the evidence for review.
+                    pass
         parts.append(f"# --- {name} ---\n{content}")
     return "\n".join(parts)
 
@@ -234,6 +245,21 @@ def _task_defined(name: str) -> re.Pattern:
     )
 
 
+def _option_defined(name: str) -> re.Pattern:
+    """
+    Match a TOML option outside comments and single-line string values.
+
+    Consume quoted values whole, so a hash inside a string does not hide a
+    subsequent inline option, and option-like text inside a string cannot match.
+    This remains a syntax heuristic, not validation of the task's behavior.
+    """
+    return re.compile(
+        r"""^(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|[^#'"\n])*?"""
+        rf"\b{re.escape(name)}\s*=",
+        re.MULTILINE,
+    )
+
+
 def _check(text: str, expectation: str) -> dict[str, Any]:
     exp_lower = expectation.lower()
 
@@ -251,9 +277,9 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
             re.compile(r"(?<!not )(?<!not `)(?<!than `)(?<!of `)poe (lint|test) -- -"),
             "negate",
         ),
-        ("`parallel`", re.compile(r"\bparallel\s*=")),
-        ("`sequence`", re.compile(r"\bsequence\s*=")),
-        ("help =", re.compile(r"\bhelp\s*=")),
+        ("`parallel`", _option_defined("parallel")),
+        ("`sequence`", _option_defined("sequence")),
+        ("help =", _option_defined("help")),
         ("poe test", "poe test"),
         (
             "poe --help",
@@ -285,8 +311,8 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
         # the wrong form (e.g. "don't write `expr = \"'${STAGE}'\"`")
         # don't false-fail correct responses.
         #
-        # Eval 6: agent must show the unquoted form, and must not recommend
-        # wrapping ${VAR} in quotes inside an expr.
+        # Eval 6: check explicit examples; prose-only explanations need manual
+        # review. Do not recommend wrapping ${VAR} in quotes inside an expr.
         ("without extra quoting", re.compile(r"""expr\s*=\s*(["'])\$\{STAGE\}\1""")),
         ("does not recommend wrapping", "\nexpr = \"'${STAGE}'\"", "negate"),
         # Eval 7: control expr should use the bare arg name (typed value), not
@@ -304,6 +330,12 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
         trigger, search = entry[0], entry[1]
         negate = len(entry) > 2 and entry[2] == "negate"
         if trigger in exp_lower:
+            if trigger == "without extra quoting" and not re.search(
+                r"\bexpr\s*=", text
+            ):
+                # Absence of a code example says nothing about whether a prose
+                # explanation correctly confirms the expression's behavior.
+                break
             found = _contains(text, search)
             if negate and found and _is_labeled_counter_example(text, search):
                 # The forbidden pattern appears as an explicit ❌/broken/wrong
