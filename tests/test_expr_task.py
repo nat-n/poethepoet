@@ -388,6 +388,99 @@ def test_expr_unparsable_operand_is_config_error(temp_pyproject, run_poe):
     ) in result.capture
 
 
+def test_expr_template_in_string_literal(temp_pyproject, run_poe):
+    """
+    A template inside a string literal is replaced by its value as text, with or
+    without an operator, including in the literal parts and format spec of an
+    f-string.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.literals]
+        expr = \"\"\"(
+          '${POE_TEST_X:-lit}', "<${POE_TEST_X}>", '''${POE_TEST_X}''',
+          f'{${POE_TEST_X:-n}!r}:${POE_TEST_X:-lit}', ${POE_TEST_X}
+        )\"\"\"
+
+        [tool.poe.tasks.format-spec]
+        expr = "f'{3.14159:.${POE_TEST_PRECISION:-2}f}'"
+        """)
+    result = run_poe("literals", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('lit', '<>', '', \"'n':lit\", '')\n"
+    assert result.stderr == ""
+
+    tricky_value = 'it\'s "q" \\ {b}'
+    result = run_poe("literals", cwd=project_path, env={"POE_TEST_X": tricky_value})
+    assert result.code == 0, result.capture + result.stderr
+    expected = (
+        tricky_value,
+        f"<{tricky_value}>",
+        tricky_value,
+        f"{tricky_value!r}:{tricky_value}",
+        tricky_value,
+    )
+    assert result.stdout == f"{expected!r}\n"
+    assert result.stderr == ""
+
+    result = run_poe("format-spec", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "3.14\n"
+
+    result = run_poe("format-spec", cwd=project_path, env={"POE_TEST_PRECISION": "4"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "3.1416\n"
+
+
+def test_expr_template_in_raw_or_bytes_literal(temp_pyproject, run_poe):
+    """
+    A template in a raw string works if its value needs no escaping, and is an error
+    if it does. A template in a bytes literal is a config error.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.raw]
+        expr = "r'${POE_TEST_X}'"
+        """)
+    result = run_poe("raw", cwd=project_path, env={"POE_TEST_X": "plain"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "plain\n"
+
+    result = run_poe("raw", cwd=project_path, env={"POE_TEST_X": "a\\b"})
+    assert result.code == 1
+    assert (
+        "Error: Couldn't insert a template value into a string literal in expr, e.g."
+        " because it's a raw string: r'${POE_TEST_X}'"
+    ) in result.capture
+
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.bytes]
+        expr = "b'${POE_TEST_X}'"
+        """)
+    result = run_poe("bytes", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Invalid expression: Templates can't be used in a bytes literal in expr:"
+        " b'${POE_TEST_X}'"
+    ) in result.capture
+
+
+def test_expr_arg_named_like_env_class(temp_pyproject, run_poe):
+    """
+    An arg named __env is available by its bare name, and doesn't hide the values
+    of templates.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.shadow]
+        expr = "(__env, ${POE_TEST_X}, ${POE_TEST_X:-fb})"
+        args = ["__env"]
+        """)
+    result = run_poe(
+        "shadow", "--env", "arg", cwd=project_path, env={"POE_TEST_X": "x"}
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('arg', 'x', 'x')\n"
+    assert result.stderr == ""
+
+
 def test_expr_operator_values_dont_collide_with_vars(temp_pyproject, run_poe):
     """
     The values of operator expansions don't clash with variables referenced
