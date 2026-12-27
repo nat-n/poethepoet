@@ -72,7 +72,7 @@ In this example the ``VIRTUAL_ENV`` environment variable is templated into the e
 
 Notice that the expression may be formatted over multiple lines, as in normal python code.
 
-An expansion with the default or alternate value operator also gives one string value, including any nested expansion in its operand. Quotes in the operand are removed, as in other templates, so in the following example ``${PORT:-8000}`` is the string ``"8000"`` when ``PORT`` is unset.
+Templated variables always resolve to strings, including with the default and alternate value operators, so convert them as needed:
 
 .. code-block:: toml
 
