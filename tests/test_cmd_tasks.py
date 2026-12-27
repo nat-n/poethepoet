@@ -421,6 +421,27 @@ def test_cmd_with_unset_var_in_capture_stdout_is_an_error(
     assert not project_path.joinpath("out.txt").exists()
 
 
+@pytest.mark.parametrize(
+    "task_def",
+    [
+        'cmd = "poe_test_pwd"\ncwd = "sub/${dir}"\nargs = ["dir"]',
+        'sequence = [{ cmd = "poe_test_pwd" }]\ncwd = "sub/${dir}"\nargs = ["dir"]',
+    ],
+    ids=["own_cwd", "inherited_cwd"],
+)
+def test_declared_arg_not_passed_in_cwd_is_not_an_error(
+    run_poe, temp_pyproject, task_def
+):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.t]
+        {task_def}
+        """)
+    project_path.joinpath("sub").mkdir()
+    result = run_poe("t", cwd=project_path)
+    assert result.code == 0
+    assert result.stdout == f"{project_path / 'sub'}\n"
+
+
 def test_extra_args_in_cwd_is_an_error(run_poe, temp_pyproject):
     """
     _extra_args never resolves to a value in cwd, even with free args given
@@ -1023,6 +1044,7 @@ def test_project_path_with_dollar_is_not_expanded(run_poe, tmp_path):
         ("existing_dir", "existing_dir"),
         ("${UNSET_CAPTURE_PATH:-}", ""),
     ],
+    ids=["missing_dir", "existing_dir", "empty_default"],
 )
 def test_cmd_with_capture_stdout_to_unwritable_path(
     run_poe, temp_pyproject, capture_stdout, expected_path
