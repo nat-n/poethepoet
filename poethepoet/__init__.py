@@ -169,8 +169,10 @@ def _list_tasks(target_path: str | None = None):
 
     Note this code path should include minimal imports to avoid slowing down the shell
     """
-    try:  # noqa: SIM105
-        print(" ".join(iter_tasks(target_path or "")))
+    try:
+        from .io import safe_print
+
+        safe_print(" ".join(iter_tasks(target_path or "")))
     except Exception:
         # this happens if there's no pyproject.toml present
         pass
@@ -187,6 +189,7 @@ def _zsh_describe_tasks(target_path: str | None = None):
     """
     try:
         from .config import PoeConfig
+        from .io import safe_print
 
         config = PoeConfig()
         config.load_sync(target_path, strict=False)
@@ -205,7 +208,7 @@ def _zsh_describe_tasks(target_path: str | None = None):
                 help_text = ""
 
             help_text = _format_help(help_text)
-            print(f"{task_name}:{help_text}")
+            safe_print(f"{task_name}:{help_text}")
 
     except Exception:
         # this happens if there's no pyproject.toml present
@@ -235,6 +238,7 @@ def _describe_task_args(task_name: str, target_path: str | None = None):
     """
     try:
         from .config import PoeConfig
+        from .io import safe_print
         from .task.args import ArgSpec
 
         config = PoeConfig()
@@ -278,7 +282,7 @@ def _describe_task_args(task_name: str, target_path: str | None = None):
                 ]
 
             if arg_details:
-                print("\t".join(arg_details))
+                safe_print("\t".join(arg_details))
 
     except Exception:
         # Silently fail - no completions is better than breaking the shell

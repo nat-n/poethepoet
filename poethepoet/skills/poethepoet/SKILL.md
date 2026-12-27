@@ -104,7 +104,7 @@ args = [{ name = "markers", options = ["-m"], help = "pytest marker expression" 
 
 `poe test -m "not slow"` runs `pytest -m 'not slow'`, and plain `poe test` runs `pytest`. `:+` emits the flag only when the arg is set, and the quotes keep a value with spaces as one argument.
 
-**Extra args forwarded through a sequence** (only subtasks that name `$POE_EXTRA_ARGS` receive them, after `--` if the subtask declares `args`, like `test` above):
+**Extra args forwarded through a sequence** (only subtasks that name `$POE_EXTRA_ARGS`, or `_extra_args` in script/expr tasks, receive them; put `--` first if the subtask declares `args`, like `test` above):
 
 ```toml
 [tool.poe.tasks.check]

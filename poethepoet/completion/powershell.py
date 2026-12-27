@@ -108,7 +108,7 @@ function script:Get-PoeTargetPath {{
             # Skip value for options that take values (only if no =)
             if (-not $hasEquals -and $optBase -in $script:PoeOptionsWithValues -and ($i + 1) -lt $Words.Count) {{ $i++ }}
         }} else {{
-            # First non-option word is the task — stop scanning global options
+            # First non-option word is the task - stop scanning global options
             break
         }}
     }}
@@ -261,7 +261,7 @@ Register-ArgumentCompleter -CommandName {name} -Native -ScriptBlock {{
         return
     }}
 
-    # Handle global option value completion — only before the task
+    # Handle global option value completion - only before the task
     if ($wordToComplete -eq '' -and $words.Count -ge 1) {{ $prevWord = $words[-1] }}
     elseif ($words.Count -ge 2) {{ $prevWord = $words[-2] }}
     else {{ $prevWord = $null }}

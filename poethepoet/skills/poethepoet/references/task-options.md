@@ -231,7 +231,7 @@ cwd = "./client"
 help = "Build the frontend"
 ```
 
-Supports env var interpolation: `cwd = "${SUBPROJECT_DIR}"`.
+Supports env var interpolation: `cwd = "${SUBPROJECT_DIR}"`. An unset variable in `cwd` or `capture_stdout` is an error unless it has a default, e.g. `${SUBPROJECT_DIR:-.}`.
 Use `${POE_PWD}` to reference the directory poe was invoked from.
 
 ---

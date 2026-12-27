@@ -112,7 +112,7 @@ def get_bash_completion_script(name: str = "") -> str:
         esac
     done
 
-    # Complete global option values (early return) — only before the task
+    # Complete global option values (early return) - only before the task
     if [[ -z "$task_position" ]] || ((cword <= task_position)); then
         # Handle --opt=value style for global options
         case "$cur" in
@@ -270,7 +270,7 @@ def get_bash_completion_script(name: str = "") -> str:
     # Show task options if cur starts with - OR we just handled a boolean flag
     if [[ "$cur" == -* ]] || [[ "$show_task_opts" == true ]]; then
         # Build set of all used option forms (including equivalents) in ONE pass
-        # This avoids O(n²) re-parsing of task_args_data for each option
+        # This avoids quadratic re-parsing of task_args_data for each option
         local used_forms=" "
         for ((j=task_position+1; j < ${{#words[@]}}; j++)); do
             local word="${{words[j]}}"

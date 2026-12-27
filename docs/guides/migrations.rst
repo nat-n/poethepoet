@@ -22,6 +22,16 @@ To keep a value exactly as written, wrap it in single quotes, for example ``PASS
 
 Errors from parsing env files and cmd tasks now give 1-based line and position numbers, and env file syntax errors include a location.
 
+Unset variables in ``cwd`` and ``capture_stdout``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A ``cwd`` or ``capture_stdout`` option that references a variable that isn't set is now an error. Previously the variable resolved to an empty string, so for example :toml:`cwd = "${BUILD_DIR}"` silently ran the task in the project root. To allow an empty value, give the variable a default, for example :toml:`cwd = "${BUILD_DIR:-}"`. Args that a task declares but that weren't passed still resolve to an empty string.
+
+Executables are looked up on the task's ``PATH``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Poe now looks up a task's executable on the ``PATH`` the task runs with, instead of giving precedence to its own ``PATH``. So with :toml:`env = { PATH = "${POE_ROOT}/node_modules/.bin:${PATH}" }` a task runs the project's copy of a tool rather than a global one, and a ``PATH`` set without ``${PATH}`` no longer falls back to poe's own.
+
 Inherited args are no longer passed as kwargs to script tasks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

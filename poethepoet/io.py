@@ -215,7 +215,25 @@ class PoeIO:
         )
 
     def write_out(self, message: str, *, end: str = "\n"):
-        print(message, end=end, file=self.output, flush=True)
+        safe_print(message, end=end, file=self.output)
 
     def write_err(self, message: str, *, end: str = "\n"):
-        print(message, end=end, file=self.error_output, flush=True)
+        safe_print(message, end=end, file=self.error_output)
+
+
+def safe_print(message: str = "", *, end: str = "\n", file: IO | None = None):
+    """
+    Print the message, replacing any characters that the stream can't encode with
+    backslash escapes instead of raising a UnicodeEncodeError. This can happen with an
+    emoji in a task's help when output is redirected on Windows (e.g. cp1252).
+
+    Writes to the current sys.stdout by default.
+    """
+    if file is None:
+        file = sys.stdout
+    try:
+        print(message, end=end, file=file, flush=True)
+    except UnicodeEncodeError:
+        encoding = getattr(file, "encoding", None) or "utf-8"
+        message = message.encode(encoding, "backslashreplace").decode(encoding)
+        print(message, end=end, file=file, flush=True)

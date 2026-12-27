@@ -97,6 +97,21 @@ def test_subtasks_inherit_cwd_option_as_default(run_poe, is_windows):
     assert result.stderr == ""
 
 
+def test_unset_var_in_inherited_cwd_is_an_error(run_poe, temp_pyproject):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.seq]
+        sequence = [{ cmd = "poe_test_pwd" }, { cmd = "poe_test_pwd" }]
+        cwd = "${UNSET_DIR}"
+        """)
+    result = run_poe("seq", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Variable $UNSET_DIR in the cwd option '${UNSET_DIR}' of task 'seq[0]' is "
+        "not set"
+    ) in result.capture
+    assert result.stdout == ""
+
+
 @pytest.mark.parametrize(
     ("cli_args", "cmd_shell_lines", "expr_dict"),
     [

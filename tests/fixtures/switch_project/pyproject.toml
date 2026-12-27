@@ -99,6 +99,19 @@ capture_stdout = "./out.txt"
   [[tool.poe.tasks.capture_out.switch]]
   cmd = "echo default"
 
+[tool.poe.tasks.capture_disabled]
+control.expr   = "'seq' if ${CASE} == 'seq' else 'par'"
+capture_stdout = ""
+
+  [[tool.poe.tasks.capture_disabled.switch]]
+  case = "seq"
+  sequence = [{ cmd = "poe_test_echo from sequence" }]
+
+  [[tool.poe.tasks.capture_disabled.switch]]
+  case = "par"
+  parallel = [{ cmd = "poe_test_echo from parallel" }]
+  prefix = false
+
 [tool.poe.tasks.booleans-cmd]
 control.cmd = "poe_test_echo ${txt:-minus}"
 args = [
