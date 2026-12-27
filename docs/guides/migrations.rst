@@ -30,7 +30,7 @@ A ``cwd`` or ``capture_stdout`` option that references a variable that isn't set
 Executables are looked up on the task's ``PATH``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Poe now looks up the executable of a task on the ``PATH`` that the task runs with, so a ``PATH`` set via the ``env`` option, or an envfile, also decides which executable runs. Previously poe looked on its own ``PATH`` first. A task that replaces ``PATH`` must therefore include the directory of the executable it runs, for example :toml:`env = { PATH = "${POE_ROOT}/bin:${PATH}" }`.
+Poe now looks up a task's executable only on the ``PATH`` the task runs with, so a ``PATH`` set via the ``env`` option or an envfile decides which executable runs. Previously an executable on poe's own ``PATH`` took precedence. For example, with :toml:`env = { PATH = "${POE_ROOT}/node_modules/.bin:${PATH}" }` a task now runs the project's copy of a tool rather than a globally installed one, and a task that sets ``PATH`` without including ``${PATH}`` no longer finds executables that are only on poe's own ``PATH``.
 
 Inherited args are no longer passed as kwargs to script tasks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
