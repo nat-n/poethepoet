@@ -62,6 +62,7 @@ def _run_runtime_validation(fixture_path: Path, tmp_path: Path) -> None:
 
     async def load_and_validate() -> None:
         await poe.config.load(target_path=tmp_path)
+        poe.config.validate_groups()
         for task_spec in poe.task_specs.load_all():
             task_spec.validate(poe.config, poe.task_specs)
 

@@ -341,12 +341,8 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         """
 
         if executor_type == "auto":
-            for impl in [
-                cls.__executor_types["poetry"],
-                cls.__executor_types["uv"],
-                cls.__executor_types["virtualenv"],
-            ]:
-                if impl.works_with_context(context):
+            for impl_key in AUTO_EXECUTOR_TYPES:
+                if (impl := cls.__executor_types[impl_key]).works_with_context(context):
                     return impl
 
             # Fallback to not using any particular environment
@@ -631,6 +627,61 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
 
         else:
             next(cls.__executor_types[executor_type].ExecutorOptions.parse(config))
+
+    @classmethod
+    def validate_partial_config(
+        cls, config: Mapping[str, Any], inherited_type: str, *, option: str
+    ) -> None:
+        """
+        Validate the executor config of a task or group, which may leave out its
+        type to extend the config it inherits, as resolved when the task runs. This
+        only inspects the config, so the environment isn't checked. Errors name the
+        given option.
+        """
+        try:
+            cls._validate_partial_config(config, inherited_type)
+        except ConfigValidationError as error:
+            raise ConfigValidationError(
+                f"Invalid option {option!r}: {error.msg}"
+            ) from None
+
+    @classmethod
+    def _validate_partial_config(
+        cls, config: Mapping[str, Any], inherited_type: str
+    ) -> None:
+        if "type" in config or inherited_type != "auto":
+            cls.validate_config({"type": inherited_type, **config})
+            return
+
+        # Which type auto resolves to depends on the environment, so the options
+        # are valid if they're valid for any type it could resolve to
+        errors: list[tuple[bool, ConfigValidationError]] = []
+        for executor_type in (*AUTO_EXECUTOR_TYPES, "simple"):
+            try:
+                cls.validate_config({**config, "type": executor_type})
+                return
+            except ConfigValidationError as error:
+                options_cls = cls.__executor_types[executor_type].ExecutorOptions
+                errors.append((_accepts_keys(options_cls, config), error))
+        # Prefer the error from a type that accepts all the given keys, if any
+        raise next(
+            (error for accepts_keys, error in errors if accepts_keys), errors[0][1]
+        )
+
+
+# The executor types that the auto type tries, in order, before falling back to simple
+AUTO_EXECUTOR_TYPES = ("poetry", "uv", "virtualenv")
+
+
+def _accepts_keys(options_cls: type[PoeOptions], config: Mapping[str, Any]) -> bool:
+    """
+    Check whether the given options class accepts every key in the config.
+    """
+    accepted = {
+        annotation.metadata_get("config_name", field_name)
+        for field_name, annotation in options_cls.get_fields().items()
+    }
+    return accepted.issuperset(config.keys())
 
 
 def _stop_coverage():

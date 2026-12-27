@@ -40,9 +40,14 @@ A script task without parentheses, such as :toml:`script = "myapp:build"`, is no
 ``executor`` on sequence, parallel and switch tasks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``executor`` option is now an error on ``sequence``, ``parallel`` and ``switch`` tasks. It was accepted before but had no effect, because their subtasks don't inherit it. To choose the executor for the subtasks, set ``executor`` on each subtask instead.
+The ``executor`` option is now an error on ``sequence``, ``parallel`` and ``switch`` tasks. It was accepted before but had no effect, because their subtasks don't inherit it. To choose the executor for the subtasks, set ``executor`` on each subtask instead. An empty :toml:`executor = {}` on a ``ref`` task is now also an error.
 
 Also, inline subtasks of a task in a :ref:`task group<Grouping tasks>` now use the group's executor, like the group's other tasks. Previously they used the project's executor.
+
+Task and group executors are checked whichever task runs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An invalid ``executor`` option on a task or group, such as an unknown type or an option that the executor type doesn't take, is now reported whichever task you run, as it already was for the project's executor. Previously it was only reported when a task that used it ran. An ``executor`` without a ``type`` is checked against the type it inherits from the task's group or the project, or for ``auto`` against every type that ``auto`` can choose.
 
 
 0.49.0

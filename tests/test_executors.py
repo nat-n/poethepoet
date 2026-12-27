@@ -298,6 +298,169 @@ def test_global_executor_config_rejects_wrong_value_type(temp_pyproject, run_poe
     assert result.stdout == ""
 
 
+@pytest.mark.parametrize(
+    ("project_executor", "task_def", "expected_error"),
+    [
+        pytest.param(
+            '"simple"',
+            'executor = { type = "nope" }',
+            "Unknown executor type: 'nope'",
+            id="unknown_type",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { type = "virtualenv", bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="unknown_option",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { type = "virtualenv", location = true }',
+            "Option 'location' must have a value of type",
+            id="wrong_value_type",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { location = "venv" }',
+            "Unrecognized option 'location'",
+            id="option_for_inherited_type",
+        ),
+        pytest.param(
+            '"auto"',
+            'executor = { bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="option_for_no_auto_type",
+        ),
+    ],
+)
+def test_task_executor_config_is_validated_when_running_another_task(
+    temp_pyproject, run_poe, project_executor, task_def, expected_error
+):
+    """
+    An invalid executor config on a task is reported whichever task is run
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe]
+        executor = {project_executor}
+
+        [tool.poe.tasks.ok]
+        cmd = "poe_test_echo ok"
+        executor = "simple"
+
+        [tool.poe.tasks.bad]
+        cmd = "poe_test_echo bad"
+        {task_def}
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert (
+        f"Error: Invalid task 'bad'\n     | Invalid option 'executor': {expected_error}"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("group_executor", "expected_error"),
+    [
+        pytest.param(
+            '{ type = "nope" }', "Unknown executor type: 'nope'", id="unknown_type"
+        ),
+        pytest.param(
+            '{ type = "virtualenv", bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="unknown_option",
+        ),
+        pytest.param(
+            '{ location = "venv" }',
+            "Unrecognized option 'location'",
+            id="option_for_inherited_type",
+        ),
+    ],
+)
+def test_group_executor_config_is_validated_when_running_another_task(
+    temp_pyproject, run_poe, group_executor, expected_error
+):
+    """
+    An invalid executor config on a group is reported whichever task is run
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe]
+        executor = "simple"
+
+        [tool.poe.tasks]
+        ok = "poe_test_echo ok"
+
+        [tool.poe.groups.grp]
+        executor = {group_executor}
+
+        [tool.poe.groups.grp.tasks]
+        grouped = "poe_test_echo grouped"
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert (
+        f"Error: Invalid option 'groups.grp.executor': {expected_error}"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+def test_task_executor_config_inheriting_group_type_is_validated(
+    temp_pyproject, run_poe
+):
+    """
+    A task's executor config without a type is checked against its group's type
+    """
+    project_path = temp_pyproject("""
+        [tool.poe]
+        executor = { type = "virtualenv", location = "no_such_venv" }
+
+        [tool.poe.groups.grp]
+        executor = "simple"
+
+        [tool.poe.groups.grp.tasks]
+        ok = "poe_test_echo ok"
+        bad = { cmd = "poe_test_echo bad", executor = { location = "venv" } }
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'bad'\n"
+        "     | Invalid option 'executor': Unrecognized option 'location'"
+    ) in result.capture
+
+
+def test_valid_task_and_group_executor_configs_are_accepted(temp_pyproject, run_poe):
+    """
+    Executor configs that are valid for the type they set or inherit don't stop
+    another task from running
+    """
+    project_path = temp_pyproject("""
+        [tool.poe]
+        executor = "auto"
+
+        [tool.poe.tasks]
+        ok = { cmd = "poe_test_echo ok", executor = "simple" }
+        auto_venv = { cmd = "poe_test_echo x", executor = { location = "venv" } }
+        auto_uv = { cmd = "poe_test_echo x", executor = { isolated = true } }
+        uv = { cmd = "poe_test_echo x", executor = { type = "uv", isolated = true } }
+
+        [tool.poe.groups.venvs]
+        executor = { type = "virtualenv", location = "no_such_venv" }
+
+        [tool.poe.groups.venvs.tasks]
+        in_group = { cmd = "poe_test_echo x", executor = { location = "venv" } }
+
+        [tool.poe.groups.partial]
+        executor = { location = "venv" }
+
+        [tool.poe.groups.partial.tasks]
+        partial = "poe_test_echo x"
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "ok\n"
+
+
 def _make_shell_script(bin_dir: Path, name: str, content: str) -> Path:
     """
     Create an executable posix shell script with the given content

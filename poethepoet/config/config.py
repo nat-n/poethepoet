@@ -113,6 +113,25 @@ class PoeConfig:
     def lookup_task(self, name: str) -> TaskConfig | None:
         return self.get_tasks().get(name)
 
+    def validate_groups(self):
+        """
+        Validate the config that groups apply to their tasks, once for each group
+        that has tasks.
+        """
+        from ..executor import PoeExecutor
+
+        validated: set[str] = set()
+        for task in self.get_tasks().values():
+            if (group := task.group) is None or group.name in validated:
+                continue
+            validated.add(group.name)
+            if group.executor is not None:
+                PoeExecutor.validate_partial_config(
+                    group.executor,
+                    self.executor["type"],
+                    option=f"groups.{group.name}.executor",
+                )
+
     def partitions(self, included_first=True) -> Iterator[ConfigPartition]:
         if included_first:
             yield from self._packaged_config
