@@ -159,14 +159,6 @@ class TaskContext(NamedTuple):
     io: PoeIO
     ui: PoeUi
     specs: TaskSpecFactory
-    cwd_task: str | None = None
-    """
-    Name of the task whose cwd option set cwd, if any
-    """
-    capture_stdout_task: str | None = None
-    """
-    Name of the task whose capture_stdout option is forwarded to this one, if any
-    """
 
     @property
     def verbosity(self) -> int:
@@ -174,15 +166,9 @@ class TaskContext(NamedTuple):
 
     @classmethod
     def from_task(cls, parent_task: PoeTask, task_spec: PoeTask.TaskSpec):
-        if (parent_cwd := parent_task.spec.options.get("cwd")) is not None:
-            cwd, cwd_task = str(parent_cwd), parent_task.name
-        else:
-            cwd, cwd_task = parent_task.ctx.cwd, parent_task.ctx.cwd_task
         return cls(
             config=parent_task.ctx.config,
-            cwd=cwd,
-            cwd_task=cwd_task,
-            capture_stdout_task=parent_task.capture_stdout_task,
+            cwd=str(parent_task.spec.options.get("cwd", parent_task.ctx.cwd)),
             specs=parent_task.ctx.specs,
             io=PoeIO(
                 parent=parent_task.ctx.io,
@@ -542,17 +528,7 @@ class PoeTask(metaclass=MetaPoeTask):
         self.spec = spec
         self.invocation = invocation
         self.ctx = ctx
-        self.capture_stdout: str | bool
-        self.capture_stdout_task: str | None
-        if spec.options.capture_stdout:
-            self.capture_stdout = spec.options.capture_stdout
-            self.capture_stdout_task = self.name
-        else:
-            # Possibly a capture_stdout option forwarded by a ref or switch task
-            self.capture_stdout = capture_stdout
-            self.capture_stdout_task = (
-                ctx.capture_stdout_task if isinstance(capture_stdout, str) else None
-            )
+        self.capture_stdout = spec.options.capture_stdout or capture_stdout
         self._is_windows = sys.platform == "win32"
 
     @property
@@ -783,12 +759,10 @@ class PoeTask(metaclass=MetaPoeTask):
     ):
         if working_dir is None:
             working_dir = self.get_working_dir(env)
-        if isinstance(self.capture_stdout, str) and self.capture_stdout_task:
-            env.warn_unset_option_vars(
-                self.capture_stdout,
-                option="capture_stdout",
-                task_name=self.capture_stdout_task,
-                io=self.ctx.io,
+        if self.capture_stdout and isinstance(self.capture_stdout, str):
+            # Checked here, where the task name is known; the executor resolves it
+            env.parse_option_template(
+                self.capture_stdout, option="capture_stdout", task_name=self.name
             )
         executor = context.get_executor(
             self.invocation,
@@ -812,23 +786,17 @@ class PoeTask(metaclass=MetaPoeTask):
         self,
         env: TaskEnv,
     ) -> Path:
-        if (cwd_option := self.spec.options.get("cwd")) is not None:
-            cwd, cwd_task = cwd_option, self.name
-        else:
-            cwd, cwd_task = self.ctx.cwd, self.ctx.cwd_task
-
-        if cwd_task is not None:
-            working_dir = Path(
-                env.fill_option_template(
-                    cwd, option="cwd", task_name=cwd_task, io=self.ctx.io
-                )
-            )
-        elif cwd == str(self.ctx.config.project_dir):
-            # The project dir is a literal path, which may contain a $
+        cwd = self.spec.options.get("cwd", self.ctx.cwd)
+        if cwd == str(self.ctx.config.project_dir):
+            # The default is the project dir, a literal path that may contain a $
             working_dir = Path(cwd)
         else:
-            # An include's cwd, which may reference variables
-            working_dir = Path(env.fill_template(cwd))
+            # This task's or a parent task's cwd option, or an include's cwd
+            working_dir = Path(
+                env.parse_option_template(
+                    cwd, option="cwd", task_name=self.name
+                ).resolve(env)
+            )
 
         if not working_dir.is_absolute():
             working_dir = self.ctx.config.project_dir.joinpath(working_dir).resolve()

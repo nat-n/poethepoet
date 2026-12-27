@@ -195,28 +195,31 @@ def test_cmd_task_with_cwd_option_env(run_poe, poe_project_path):
 
 
 @pytest.mark.parametrize(
-    ("task", "env", "expected_dir", "warning"),
+    ("task", "env", "expected_dir"),
     [
-        (
-            "cwd_env",
-            {},
-            "subdir",
-            "Warning: Variable $BAR_ENV referenced in the cwd option of task "
-            "'cwd_env' is not set\n",
-        ),
-        ("cwd_env", {"BAR_ENV": ""}, "subdir", ""),
-        ("cwd_env", {"BAR_ENV": "bar"}, "subdir/bar", ""),
-        ("cwd_env_default", {}, "subdir/foo", ""),
+        ("cwd_env", {"BAR_ENV": ""}, "subdir"),
+        ("cwd_env", {"BAR_ENV": "bar"}, "subdir/bar"),
+        ("cwd_env_default", {}, "subdir/foo"),
     ],
-    ids=["unset", "empty", "set", "default"],
+    ids=["empty", "set", "default"],
 )
-def test_cmd_task_with_cwd_option_warns_about_unset_var(
-    run_poe, projects, task, env, expected_dir, warning
+def test_cmd_task_with_cwd_option_set_or_defaulted_var(
+    run_poe, projects, task, env, expected_dir
 ):
     result = run_poe(task, project="cwd", env=env)
-    assert result.capture == f"{warning}Poe => poe_test_pwd\n"
+    assert result.capture == "Poe => poe_test_pwd\n"
     assert result.stdout == f"{projects['cwd'].joinpath(*expected_dir.split('/'))}\n"
     assert result.stderr == ""
+
+
+def test_cmd_task_with_unset_var_in_cwd_is_an_error(run_poe):
+    result = run_poe("cwd_env", project="cwd")
+    assert result.code == 1
+    assert result.capture == (
+        "Error: Variable $BAR_ENV in the cwd option './subdir/${BAR_ENV}' of task "
+        "'cwd_env' is not set. Use ${BAR_ENV:-} if it may be empty.\n"
+    )
+    assert result.stdout == ""
 
 
 def test_cmd_task_runs_in_project_root_by_default(run_poe, poe_project_path, projects):
@@ -360,59 +363,67 @@ def test_cmd_with_capture_stdout(run_poe_subproc, projects, poe_project_path):
         output_path.unlink()
 
 
+CAPTURE_PROJECT = """
+    [tool.poe.tasks.capture]
+    cmd = "poe_test_echo hi"
+    capture_stdout = "${OUT_PREFIX}out.txt"
+
+    [tool.poe.tasks.capture_default]
+    cmd = "poe_test_echo hi"
+    capture_stdout = "${OUT_PREFIX:-default-}out.txt"
+
+    [tool.poe.tasks.target]
+    cmd = "poe_test_echo hi"
+
+    [tool.poe.tasks.capture_ref]
+    ref = "target"
+    capture_stdout = "${OUT_PREFIX}out.txt"
+    """
+
+
 @pytest.mark.parametrize(
-    ("task", "env", "output_file", "warning"),
+    ("task", "env", "output_file"),
     [
-        (
-            "capture",
-            {},
-            "out.txt",
-            "Warning: Variable $OUT_PREFIX referenced in the capture_stdout option "
-            "of task 'capture' is not set\n",
-        ),
-        ("capture", {"OUT_PREFIX": ""}, "out.txt", ""),
-        ("capture", {"OUT_PREFIX": "pre-"}, "pre-out.txt", ""),
-        ("capture_default", {}, "default-out.txt", ""),
-        ("capture_default", {"OUT_PREFIX": "pre-"}, "pre-out.txt", ""),
-        (
-            "capture_ref",
-            {},
-            "out.txt",
-            "Warning: Variable $OUT_PREFIX referenced in the capture_stdout option "
-            "of task 'capture_ref' is not set\n",
-        ),
+        ("capture", {"OUT_PREFIX": ""}, "out.txt"),
+        ("capture", {"OUT_PREFIX": "pre-"}, "pre-out.txt"),
+        ("capture_default", {}, "default-out.txt"),
+        ("capture_default", {"OUT_PREFIX": "pre-"}, "pre-out.txt"),
     ],
-    ids=["unset", "empty", "set", "default", "default-overridden", "via-ref"],
+    ids=["empty", "set", "default", "default-overridden"],
 )
-def test_cmd_with_capture_stdout_warns_about_unset_var(
-    run_poe, temp_pyproject, task, env, output_file, warning
+def test_cmd_with_capture_stdout_set_or_defaulted_var(
+    run_poe, temp_pyproject, task, env, output_file
 ):
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.capture]
-        cmd = "poe_test_echo hi"
-        capture_stdout = "${OUT_PREFIX}out.txt"
-
-        [tool.poe.tasks.capture_default]
-        cmd = "poe_test_echo hi"
-        capture_stdout = "${OUT_PREFIX:-default-}out.txt"
-
-        [tool.poe.tasks.target]
-        cmd = "poe_test_echo hi"
-
-        [tool.poe.tasks.capture_ref]
-        ref = "target"
-        capture_stdout = "${OUT_PREFIX}out.txt"
-        """)
+    project_path = temp_pyproject(CAPTURE_PROJECT)
     result = run_poe(task, cwd=project_path, env=env)
-    assert result.capture == f"{warning}Poe <= poe_test_echo hi\n"
+    assert result.capture == "Poe <= poe_test_echo hi\n"
     assert result.stdout == ""
     assert result.stderr == ""
     assert project_path.joinpath(output_file).read_text() == "hi\n"
 
 
-def test_cmd_warns_about_extra_args_in_cwd(run_poe, temp_pyproject):
+@pytest.mark.parametrize(
+    ("task", "resolving_task"),
+    [("capture", "capture"), ("capture_ref", "target")],
+    ids=["own", "via-ref"],
+)
+def test_cmd_with_unset_var_in_capture_stdout_is_an_error(
+    run_poe, temp_pyproject, task, resolving_task
+):
+    project_path = temp_pyproject(CAPTURE_PROJECT)
+    result = run_poe(task, cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Variable $OUT_PREFIX in the capture_stdout option "
+        f"'${{OUT_PREFIX}}out.txt' of task {resolving_task!r} is not set. "
+        "Use ${OUT_PREFIX:-} if it may be empty.\n"
+    ) in result.capture
+    assert not project_path.joinpath("out.txt").exists()
+
+
+def test_extra_args_in_cwd_is_an_error(run_poe, temp_pyproject):
     """
-    _extra_args never resolves to a value in cwd, so it warns even with free args
+    _extra_args never resolves to a value in cwd, even with free args given
     """
     project_path = temp_pyproject("""
         [tool.poe.tasks.xa]
@@ -420,23 +431,23 @@ def test_cmd_warns_about_extra_args_in_cwd(run_poe, temp_pyproject):
         cwd = "${_extra_args}"
         """)
     result = run_poe("xa", "foo", cwd=project_path)
-    assert result.capture.startswith(
-        "Warning: Variable $_extra_args referenced in the cwd option of task 'xa' "
-        "is not set\n"
-    )
+    assert result.code == 1
+    assert "Error: Variable $_extra_args in the cwd option" in result.capture
 
 
 @pytest.mark.parametrize(
     "task_def",
-    ['expr = "1"', 'shell = "poe_test_echo hi"', 'script = "os:getcwd"'],
-    ids=["expr", "shell", "script"],
+    [
+        'cmd = "poe_test_echo hi"',
+        'expr = "1"',
+        'shell = "poe_test_echo hi"',
+        'script = "os:getcwd"',
+    ],
+    ids=["cmd", "expr", "shell", "script"],
 )
-def test_unset_var_warnings_list_cwd_before_capture_stdout(
+def test_unset_var_in_cwd_is_reported_before_capture_stdout(
     run_poe, temp_pyproject, task_def
 ):
-    """
-    Every task type reports an unset variable in cwd before one in capture_stdout
-    """
     project_path = temp_pyproject(f"""
         [tool.poe.tasks.t]
         {task_def}
@@ -444,15 +455,9 @@ def test_unset_var_warnings_list_cwd_before_capture_stdout(
         capture_stdout = "${{UNSET_OUT}}out.txt"
         """)
     result = run_poe("t", cwd=project_path)
-    cwd_warning = (
-        "Warning: Variable $UNSET_DIR referenced in the cwd option of task 't' "
-        "is not set\n"
-    )
-    capture_warning = (
-        "Warning: Variable $UNSET_OUT referenced in the capture_stdout option of "
-        "task 't' is not set\n"
-    )
-    assert cwd_warning + capture_warning in result.capture
+    assert result.code == 1
+    assert "Error: Variable $UNSET_DIR in the cwd option" in result.capture
+    assert "UNSET_OUT" not in result.capture
 
 
 def test_capture_stdout_file_is_closed_by_poe(run_poe, temp_pyproject):
@@ -476,27 +481,6 @@ def test_capture_stdout_file_is_closed_by_poe(run_poe, temp_pyproject):
         if issubclass(warning.category, ResourceWarning)
         and "out.txt" in str(warning.message)
     ]
-
-
-def test_cmd_warns_about_unset_var_once_per_option(run_poe, temp_pyproject):
-    """
-    The same unset variable in cwd and capture_stdout gets a warning for each option
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.both]
-        cmd = "poe_test_echo hi"
-        cwd = "${UNSET_DIR}"
-        capture_stdout = "${UNSET_DIR}out.txt"
-        """)
-    result = run_poe("both", cwd=project_path)
-    assert result.capture == (
-        "Warning: Variable $UNSET_DIR referenced in the cwd option of task 'both' "
-        "is not set\n"
-        "Warning: Variable $UNSET_DIR referenced in the capture_stdout option of "
-        "task 'both' is not set\n"
-        "Poe <= poe_test_echo hi\n"
-    )
-    assert project_path.joinpath("out.txt").read_text() == "hi\n"
 
 
 @pytest.mark.parametrize(
@@ -979,13 +963,13 @@ def test_cmd_resolving_to_empty_command(run_poe_subproc, temp_pyproject, cmd, us
         ),
         (
             'sequence = [{ cmd = "poe_test_pwd" }]\ncwd = "${X"',
-            "Error: Couldn't parse the cwd option of task 't'\n"
+            "Error: Couldn't parse the cwd option of task 't[0]'\n"
             "     | Unexpected end of input, expected closing '}' after '${'",
         ),
         (
             'ref = "target"\ncapture_stdout = "${X"\n'
             '[tool.poe.tasks.target]\ncmd = "poe_test_echo hi"',
-            "Error: Couldn't parse the capture_stdout option of task 't'\n"
+            "Error: Couldn't parse the capture_stdout option of task 'target'\n"
             "     | Unexpected end of input, expected closing '}' after '${'",
         ),
     ],
@@ -1033,21 +1017,15 @@ def test_project_path_with_dollar_is_not_expanded(run_poe, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("capture_stdout", "expected_path", "warning"),
+    ("capture_stdout", "expected_path"),
     [
-        ("missing_dir/out.txt", "missing_dir/out.txt", ""),
-        ("existing_dir", "existing_dir", ""),
-        (
-            "${UNSET_CAPTURE_PATH}",
-            "",
-            "Warning: Variable $UNSET_CAPTURE_PATH referenced in the capture_stdout "
-            "option of task 'capture' is not set\n",
-        ),
+        ("missing_dir/out.txt", "missing_dir/out.txt"),
+        ("existing_dir", "existing_dir"),
+        ("${UNSET_CAPTURE_PATH:-}", ""),
     ],
-    ids=["missing_dir", "existing_dir", "unset_var"],
 )
 def test_cmd_with_capture_stdout_to_unwritable_path(
-    run_poe, temp_pyproject, capture_stdout, expected_path, warning
+    run_poe, temp_pyproject, capture_stdout, expected_path
 ):
     """
     A capture_stdout path that cannot be opened for writing gives a clear error
@@ -1062,7 +1040,7 @@ def test_cmd_with_capture_stdout_to_unwritable_path(
     result = run_poe("capture", cwd=project_path)
     assert result.code == 1
     assert result.capture.startswith(
-        f"{warning}Poe <= poe_test_echo hi\n"
+        "Poe <= poe_test_echo hi\n"
         "Error: Cannot open file "
         f"{str(project_path.joinpath(expected_path))!r} for capture_stdout"
     )

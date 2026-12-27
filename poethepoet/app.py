@@ -231,7 +231,6 @@ class PoeThePoet:
                 baseline_verbosity=task_spec.options.get(
                     "verbosity", self.io._baseline_verbosity
                 ),
-                new_warning_scope=True,
             ),
         )
         return task_spec.create_task(invocation=task, ctx=task_context)
