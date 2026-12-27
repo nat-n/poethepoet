@@ -204,7 +204,7 @@ def test_parallel_task_buffered_long_complete_line_emitted_whole(
     project_path = temp_pyproject(f"""
             [tool.poe.tasks.buffered_huge_line]
             parallel = [
-              {{ shell = "print('X' * {line_size}, flush=True)", interpreter = "python" }},
+              {{ shell = "import sys; sys.stdout.write('X' * {line_size} + chr(10)); sys.stdout.flush()", interpreter = "python" }},
             ]
             output_mode = "buffer"
         """)
@@ -230,7 +230,7 @@ def test_parallel_task_streaming_long_complete_line_emitted_whole(
     project_path = temp_pyproject(f"""
             [tool.poe.tasks.streamed_huge_line]
             parallel = [
-              {{ shell = "print('X' * {line_size}, flush=True)", interpreter = "python" }},
+              {{ shell = "import sys; sys.stdout.write('X' * {line_size} + chr(10)); sys.stdout.flush()", interpreter = "python" }},
             ]
         """)
     prefix = format_parallel_prefix("streamed_huge_line[0]")

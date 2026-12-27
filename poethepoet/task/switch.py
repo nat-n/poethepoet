@@ -150,6 +150,12 @@ class SwitchTask(PoeTask):
                     f"{CONTROL_TASK_TYPES!r}"
                 )
 
+            if self.control_task_spec.options.get("capture_stdout") is not None:
+                raise ConfigValidationError(
+                    "Option 'capture_stdout' cannot be set on the control task of a "
+                    "switch task, since its output selects the case to run"
+                )
+
             cases: MutableMapping[Any, int] = defaultdict(int)
             for case_keys, _ in self.case_task_specs:
                 for case_key in case_keys:
@@ -239,6 +245,8 @@ class SwitchTask(PoeTask):
                 {"type": "string"},
                 *({"$ref": f"#/definitions/{key}_task"} for key in CONTROL_TASK_TYPES),
             ],
+            # The control task's output is always captured to select the case
+            "properties": {"capture_stdout": False},
         }
         if control_description:
             control_schema["description"] = control_description

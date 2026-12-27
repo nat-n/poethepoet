@@ -575,3 +575,22 @@ def test_switch_with_sequence_case_and_capture_stdout_on_other_case(
     assert result.code == 0
     assert result.stdout == ""
     assert (project_path / "out.txt").read_text() == "matched\n"
+
+
+@pytest.mark.parametrize("capture_stdout", ["out.txt", ""], ids=["path", "empty"])
+def test_switch_control_task_may_not_set_capture_stdout(
+    temp_pyproject, run_poe, capture_stdout
+):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.sw]
+        control = {{ cmd = "poe_test_echo one", capture_stdout = "{capture_stdout}" }}
+        switch = [{{ case = "one", cmd = "poe_test_echo matched" }}]
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'sw'\n"
+        "     | Option 'capture_stdout' cannot be set on the control task of a switch "
+        "task, since its output selects the case to run\n"
+    ) in result.capture
+    assert result.stdout == ""

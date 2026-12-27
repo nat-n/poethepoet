@@ -755,11 +755,19 @@ class PoeTask(metaclass=MetaPoeTask):
         *,
         resolve_python: bool = False,
         delegate_dry_run: bool = False,
+        working_dir: Path | None = None,
     ):
+        if working_dir is None:
+            working_dir = self.get_working_dir(env)
+        if self.capture_stdout and isinstance(self.capture_stdout, str):
+            # Checked here, where the task name is known; the executor resolves it
+            env.parse_option_template(
+                self.capture_stdout, option="capture_stdout", task_name=self.name
+            )
         executor = context.get_executor(
             self.invocation,
             env,
-            working_dir=self.get_working_dir(env),
+            working_dir=working_dir,
             executor_config=self.spec.options.get("executor"),
             group_executor_config=(
                 self.spec.group.executor if self.spec.group else None
@@ -778,8 +786,17 @@ class PoeTask(metaclass=MetaPoeTask):
         self,
         env: TaskEnv,
     ) -> Path:
-        cwd_option = env.fill_template(self.spec.options.get("cwd", self.ctx.cwd))
-        working_dir = Path(cwd_option)
+        cwd = self.spec.options.get("cwd", self.ctx.cwd)
+        if cwd == str(self.ctx.config.project_dir):
+            # The default is the project dir, a literal path that may contain a $
+            working_dir = Path(cwd)
+        else:
+            # This task's or a parent task's cwd option, or an include's cwd
+            working_dir = Path(
+                env.parse_option_template(
+                    cwd, option="cwd", task_name=self.name
+                ).resolve(env)
+            )
 
         if not working_dir.is_absolute():
             working_dir = self.ctx.config.project_dir.joinpath(working_dir).resolve()

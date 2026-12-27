@@ -181,6 +181,33 @@ class TaskEnv(Mapping[str, str]):
             template = parse_template(template)
         return template.resolve(self)
 
+    def parse_option_template(
+        self, template: str, *, option: str, task_name: str
+    ) -> Template:
+        """
+        Parse the template value of a path-like task option, such as cwd, and check
+        that every variable it would resolve to nothing for is set, since an empty
+        value would silently change where the task runs or writes. Declared task args
+        that weren't passed are exempt, and ${VAR:-} opts in to an empty value.
+        """
+        from ..exceptions import ExecutionError, PoeException
+        from ..helpers.parse.core import ParseError
+
+        try:
+            parsed_template = parse_template(template)
+        except ParseError as error:
+            raise PoeException(
+                f"Couldn't parse the {option} option of task {task_name!r}", error
+            ) from None
+        for var_name in parsed_template.iter_unset_params(self):
+            if var_name in self._arg_vars and var_name != "_extra_args":
+                continue
+            raise ExecutionError(
+                f"Variable ${var_name} in the {option} option {template!r} of task "
+                f"{task_name!r} is not set. Use ${{{var_name}:-}} if it may be empty."
+            )
+        return parsed_template
+
     def set(self, key: str, value: str):
         """
         Set environment variables

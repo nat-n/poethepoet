@@ -100,7 +100,7 @@ help = "Run the test suite"
 args = [{ name = "markers", options = ["-m"], default = "", help = "pytest marker expression" }]
 ```
 
-**Extra args forwarded through a sequence** (only subtasks that name `$POE_EXTRA_ARGS` receive them):
+**Extra args forwarded through a sequence** (only subtasks that name `$POE_EXTRA_ARGS`, or `_extra_args` in script/expr tasks, receive them):
 
 ```toml
 [tool.poe.tasks.check]
