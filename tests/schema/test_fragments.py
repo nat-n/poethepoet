@@ -111,6 +111,24 @@ def test_task_def_with_case_schema_has_case_key_in_each_variant(
         )
 
 
+@pytest.mark.parametrize("case", [1.5, [1, 1.5], True, ["a", 2, False]])
+def test_switch_case_schema_accepts_scalar_values(case: object) -> None:
+    """
+    The runtime accepts any string, number or boolean case, floats included
+    """
+    from jsonschema import Draft7Validator
+
+    from poethepoet.schema.generator import build_schema
+
+    validator = Draft7Validator(build_schema())
+    config = {
+        "tasks": {
+            "sw": {"control": "echo 1", "switch": [{"case": case, "cmd": "echo hi"}]}
+        }
+    }
+    assert not list(validator.iter_errors(config))
+
+
 def test_task_def_schema_registers_itself(ctx: SchemaContext) -> None:
     schema = task_def_schema(ctx)
     assert ctx.definitions["task_def"] == schema

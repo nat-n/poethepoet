@@ -19,6 +19,10 @@ This can be used to define a task that runs a different subtask depending on whi
 
 In the above example the control task is an :doc:`expression <expr>` that checks the value of ``sys.platform``, and if running on windows it'll execute :toml:`windows_build`, otherwise it'll fall back to the default case (i.e. the switch item with no case option defined) and execute :toml:`posix_build`.
 
+A ``case`` may be a string, number or boolean, or a non-empty array of these, and is compared with the control task's output as a string.
+
+If the selected case task fails then the switch task fails too, with the same error or exit code.
+
 
 Available task options
 ----------------------

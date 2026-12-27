@@ -132,6 +132,15 @@ class SwitchTask(PoeTask):
                     )
                 case_task_def = dict(switch_item, args=switch_args)
                 case = case_task_def.pop("case", DEFAULT_CASE)
+                case_values = case if isinstance(case, list) else (case,)
+                if not case_values or not all(
+                    isinstance(value, str | int | float) for value in case_values
+                ):
+                    raise ConfigValidationError(
+                        f"Invalid case {case!r}, expected a string, number, boolean, "
+                        "or a non-empty array of these",
+                        task_name=self.name,
+                    )
                 case_tuple = (
                     tuple(str(value) for value in case)
                     if isinstance(case, list)
@@ -314,7 +323,7 @@ class SwitchTask(PoeTask):
 
         self.control_task = self.spec.control_task_spec.create_task(
             invocation=control_invocation,
-            ctx=TaskContext.from_task(self, self.spec),
+            ctx=TaskContext.from_task(self, self.spec.control_task_spec),
             capture_stdout=True,
         )
 
@@ -364,6 +373,9 @@ class SwitchTask(PoeTask):
 
         if case_task is None:
             if self.spec.options.default == "pass":
+                if self.capture_stdout is True:
+                    # No case task ran, so the output of this task is empty
+                    context.save_task_output(self.invocation, b"")
                 return
             raise ExecutionError(
                 f"Control value {control_task_output!r} did not match any cases in "
