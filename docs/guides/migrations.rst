@@ -32,6 +32,11 @@ Executables are looked up on the task's ``PATH``
 
 Poe now looks up a task's executable on the ``PATH`` the task runs with, instead of giving precedence to its own ``PATH``. So with :toml:`env = { PATH = "${POE_ROOT}/node_modules/.bin:${PATH}" }` a task runs the project's copy of a tool rather than a global one, and a ``PATH`` set without ``${PATH}`` no longer falls back to poe's own.
 
+Operator values in expr tasks are strings
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In expr tasks, an expansion with the ``:-`` or ``:+`` operator now gives a single string value, like a plain ``${VAR}``. Previously the operand was inserted into the expression as Python source, so :toml:`expr = "${COUNT:-42} + 1"` gave ``43`` when ``COUNT`` was unset, and ``${NAME:-world}`` failed. To get a number back, convert it explicitly, for example :toml:`expr = "int(${COUNT:-42}) + 1"`, or write the Python expression outside the expansion.
+
 Inherited args are no longer passed as kwargs to script tasks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

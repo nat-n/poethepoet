@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from itertools import count
 from typing import TYPE_CHECKING, Annotated, Any
 
 from ..exceptions import ConfigValidationError, ExpressionParseError
@@ -196,30 +197,41 @@ class ExprTask(PoeTask):
         Substitute ${template} references to env vars with a reference to a python class
         attribute like __env.var, and collect the accessed env vars so we can construct
         that class with the required attributes later.
+
+        An expansion with an operator like ${VAR:-default} is resolved to a single
+        string value, which is registered under a generated attribute name.
         """
 
         from ..helpers.parse import parse_template
         from ..helpers.parse.command import ParamExpansion
 
+        template_nodes = list(parse_template(content, require_braces=True))
+        # Generated names must not collide with variables referenced directly
+        plain_names = {
+            node.param_name
+            for node in template_nodes
+            if isinstance(node, ParamExpansion) and not node.operation
+        }
+        generated_names = (
+            name for index in count() if (name := f"_{index}") not in plain_names
+        )
+
         accessed_vars: dict[str, str] = {}
 
         def resolve_param(node: ParamExpansion) -> str:
-            if argument := node.active_argument(env):
-                return "".join(
-                    resolve_param(element)
-                    if isinstance(element, ParamExpansion)
-                    else element.content
-                    for segment in argument.segments
-                    for element in segment
-                )
-            # An unset variable is still a string value, rather than nothing
-            if node.param_name not in accessed_vars:
-                accessed_vars[node.param_name] = env.get(node.param_name) or ""
-            return f"__env.{node.param_name}"
+            if node.operation:
+                attr_name = next(generated_names)
+                accessed_vars[attr_name] = node.expand(env)
+            else:
+                attr_name = node.param_name
+                # An unset variable is still a string value, rather than nothing
+                if attr_name not in accessed_vars:
+                    accessed_vars[attr_name] = env.get(attr_name) or ""
+            return f"__env.{attr_name}"
 
         expression = "".join(
             resolve_param(node) if isinstance(node, ParamExpansion) else node.content
-            for node in parse_template(content, require_braces=True)
+            for node in template_nodes
         )
         return expression, accessed_vars
 

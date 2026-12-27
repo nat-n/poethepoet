@@ -244,18 +244,102 @@ def test_expr_default_operator_in_env(temp_pyproject, run_poe):
     assert result.stderr == ""
 
 
-def test_expr_default_operator_in_content(temp_pyproject, run_poe):
+def test_expr_operator_operands_are_string_values(temp_pyproject, run_poe):
     """
-    ${VAR:-default} directly in expr content (require_braces context).
-    The default must be valid Python when substituted into the expression.
+    An expansion with the :- or :+ operator evaluates to one string value, whichever
+    branch is taken, rather than pasting the operand into the expression as source.
     """
     project_path = temp_pyproject("""
-        [tool.poe.tasks.show]
-        expr = "'count: ' + str(${COUNT:-42})"
+        [tool.poe.tasks.ops]
+        expr = "(${POE_TEST_X:-fb}, ${POE_TEST_X:+alt}, ${POE_TEST_X:-42})"
         """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "count: 42\n"
+    result = run_poe("ops", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('fb', '', '42')\n"
+    assert result.stderr == ""
+
+    result = run_poe("ops", cwd=project_path, env={"POE_TEST_X": ""})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('fb', '', '42')\n"
+    assert result.stderr == ""
+
+    result = run_poe("ops", cwd=project_path, env={"POE_TEST_X": "7"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('7', 'alt', '7')\n"
+    assert result.stderr == ""
+
+
+def test_expr_operator_operand_quoting(temp_pyproject, run_poe):
+    """
+    Quotes in an operator operand are removed as in the env option and cmd tasks,
+    and an escaped quote is kept as a literal character.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.quoted]
+        expr = \"\"\"(
+          ${POE_TEST_X:-'fb'}, ${POE_TEST_X:+'a b'}, ${POE_TEST_X:-"d"}
+        )\"\"\"
+
+        [tool.poe.tasks.escaped]
+        expr = "${POE_TEST_X:-\\\\'fb\\\\'}"
+        """)
+    result = run_poe("quoted", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('fb', '', 'd')\n"
+    assert result.stderr == ""
+
+    result = run_poe("quoted", cwd=project_path, env={"POE_TEST_X": "x"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('x', 'a b', 'x')\n"
+    assert result.stderr == ""
+
+    result = run_poe("escaped", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "'fb'\n"
+    assert result.stderr == ""
+
+
+def test_expr_operator_operand_with_nested_expansion(temp_pyproject, run_poe):
+    """
+    A nested expansion inside an operator operand is part of the operand's string
+    value.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.nested]
+        expr = "(${POE_TEST_A:-pre-${POE_TEST_B}}, ${POE_TEST_A:+${POE_TEST_B}-post})"
+        """)
+    result = run_poe("nested", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('pre-', '')\n"
+    assert result.stderr == ""
+
+    result = run_poe("nested", cwd=project_path, env={"POE_TEST_B": "b"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('pre-b', '')\n"
+    assert result.stderr == ""
+
+    result = run_poe(
+        "nested", cwd=project_path, env={"POE_TEST_A": "a", "POE_TEST_B": "b"}
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('a', 'b-post')\n"
+    assert result.stderr == ""
+
+
+def test_expr_operator_values_dont_collide_with_vars(temp_pyproject, run_poe):
+    """
+    The values of operator expansions don't clash with variables referenced
+    directly, even ones named like the generated attributes.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.collide]
+        expr = "(${_0}, ${POE_TEST_X:-fb}, ${_1}, ${POE_TEST_X:+alt}, ${_0})"
+        """)
+    result = run_poe(
+        "collide", cwd=project_path, env={"_0": "zero", "_1": "one", "POE_TEST_X": ""}
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('zero', 'fb', 'one', '', 'zero')\n"
     assert result.stderr == ""
 
 
@@ -354,7 +438,7 @@ def test_expr_operator_depends_on_value_of_set_var(temp_pyproject, run_poe):
         """)
     result = run_poe("ops", cwd=project_path, env={"POE_TEST_EMPTY": ""})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "(1, '')\n"
+    assert result.stdout == "('1', '')\n"
     assert result.stderr == ""
 
 
@@ -365,7 +449,7 @@ def test_expr_lazy_env_var(run_poe):
     """
     result = run_poe("git-dir", project="expr")
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "(True, True)\n"
+    assert result.stdout == "(True, 'True')\n"
     assert result.stderr == ""
 
 
@@ -386,7 +470,7 @@ def test_expr_alternate_operator_unset_var(temp_pyproject, run_poe):
         """)
     result = run_poe("ops", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "(1, '')\n"
+    assert result.stdout == "('1', '')\n"
     assert result.stderr == ""
 
     result = run_poe("fallback", cwd=project_path)
@@ -401,7 +485,7 @@ def test_expr_alternate_operator_unset_var(temp_pyproject, run_poe):
 
     result = run_poe("pair", cwd=project_path, env={"POE_TEST_SET": "x"})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "('', 2)\n"
+    assert result.stdout == "('', '2')\n"
     assert result.stderr == ""
 
 
