@@ -74,6 +74,16 @@ class SwitchTask(PoeTask):
                                     f"incompatible option {banned_option!r}"
                                 )
 
+                    # Check the raw control def, since the switch's args replace its
+                    # own. A string control can't declare options.
+                    if isinstance(control_def := item.get("control"), dict):
+                        for banned_option in SUBTASK_OPTIONS_BLOCKLIST:
+                            if banned_option in control_def:
+                                raise ConfigValidationError(
+                                    "Control task includes incompatible option "
+                                    f"{banned_option!r}"
+                                )
+
                 yield item
 
     class TaskSpec(PoeTask.TaskSpec):
@@ -217,10 +227,11 @@ class SwitchTask(PoeTask):
         not plain task defs. Reference `task_def_with_case` (registered
         by the orchestrator in build_schema). The `control` field is
         constrained to the task types the runtime accepts as a control
-        task, sourced from ``CONTROL_TASK_TYPES``. ``capture_stdout`` is
-        forbidden alongside inline sequence or parallel cases, including those
-        of nested switches (the runtime also rejects cases that reference such
-        a task).
+        task, sourced from ``CONTROL_TASK_TYPES``, and may not declare
+        ``capture_stdout`` or the options in ``SUBTASK_OPTIONS_BLOCKLIST``.
+        ``capture_stdout`` is forbidden alongside inline sequence or parallel
+        cases, including those of nested switches (the runtime also rejects cases
+        that reference such a task).
         """
         fragment = super().__schema_fragment__(ctx)
         fragment["properties"]["switch"]["items"] = {
@@ -245,8 +256,12 @@ class SwitchTask(PoeTask):
                 {"type": "string"},
                 *({"$ref": f"#/definitions/{key}_task"} for key in CONTROL_TASK_TYPES),
             ],
-            # The control task's output is always captured to select the case
-            "properties": {"capture_stdout": False},
+            # The control task's output is always captured to select the case, and
+            # it can't declare args or dependencies of its own
+            "properties": {
+                "capture_stdout": False,
+                **dict.fromkeys(SUBTASK_OPTIONS_BLOCKLIST, False),
+            },
         }
         if control_description:
             control_schema["description"] = control_description

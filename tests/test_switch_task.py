@@ -594,3 +594,69 @@ def test_switch_control_task_may_not_set_capture_stdout(
         "task, since its output selects the case to run\n"
     ) in result.capture
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("option", "option_toml", "switch_toml"),
+    [
+        ("args", 'args = ["x"]', ""),
+        ("args", 'args = ["x"]', 'args = ["y"]'),
+        ("deps", 'deps = ["_dep"]', ""),
+        ("uses", 'uses = { X = "_dep" }', ""),
+        ("uses_env", 'uses_env = "_dep"', ""),
+    ],
+    ids=["args", "args-with-switch-args", "deps", "uses", "uses_env"],
+)
+def test_switch_control_task_may_not_declare_args_or_dependencies(
+    temp_pyproject, run_poe, option, option_toml, switch_toml
+):
+    """
+    The control task can't declare args, deps, uses or uses_env, since they would be
+    ignored or crash, even when the switch declares args that replace the control's
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks._dep]
+        cmd = "poe_test_echo_lines X=1"
+
+        [tool.poe.tasks.sw]
+        {switch_toml}
+        control = {{ cmd = "poe_test_echo a", {option_toml} }}
+        switch = [{{ case = "a", cmd = "poe_test_echo A" }}]
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'sw'\n"
+        f"     | Control task includes incompatible option {option!r}\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+def test_switch_task_args_and_dependencies_reach_control_task(temp_pyproject, run_poe):
+    """
+    The switch's own args, deps, uses and uses_env are available to its control task
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks._dep]
+        cmd = "poe_test_echo dep"
+
+        [tool.poe.tasks._val]
+        cmd = "poe_test_echo v"
+
+        [tool.poe.tasks._env]
+        cmd = "poe_test_echo_lines E=e"
+
+        [tool.poe.tasks.sw]
+        args = ["arg"]
+        deps = ["_dep"]
+        uses = { VAL = "_val" }
+        uses_env = "_env"
+        control = "poe_test_echo ${arg}-${VAL}-${E}"
+        switch = [
+          { case = "a-v-e", cmd = "poe_test_echo matched" },
+          { cmd = "poe_test_echo unmatched" },
+        ]
+        """)
+    result = run_poe("sw", "--arg=a", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "dep\nmatched\n"

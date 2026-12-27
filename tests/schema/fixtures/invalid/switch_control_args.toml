@@ -1,0 +1,7 @@
+# expected_error: Control task includes incompatible option 'args'
+[tool.poe.tasks.dep]
+cmd = "echo X=1"
+
+[tool.poe.tasks.bad]
+control = { cmd = "echo one", args = ["x"] }
+switch = [{ case = "one", cmd = "echo matched" }]
