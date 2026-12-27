@@ -202,3 +202,85 @@ def test_group_executor_string_in_included_file(run_poe, temp_pyproject):
     result = run_poe("show-executor", cwd=project_path)
     assert result.code == 0, result.capture
     assert "POE_ACTIVE=simple\n" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "task_def",
+    [
+        pytest.param("[{ cmd = $CMD }]", id="sequence_item"),
+        pytest.param("{ parallel = [{ cmd = $CMD }] }", id="parallel_item"),
+        pytest.param("[{ sequence = [{ cmd = $CMD }] }]", id="nested_sequence"),
+        pytest.param("[[{ cmd = $CMD }]]", id="nested_parallel"),
+        pytest.param(
+            '{ control = { cmd = "poe_test_echo a", executor = "simple" }, '
+            'switch = [{ case = "a", cmd = $CMD }] }',
+            id="switch_case",
+        ),
+        pytest.param(
+            "{ control = { cmd = $CMD }, "
+            'switch = [{ case = "active=simple", ref = "matched" }] }',
+            id="switch_control",
+        ),
+    ],
+)
+def test_group_executor_applies_to_inline_subtasks(run_poe, temp_pyproject, task_def):
+    """
+    A task defined inline within a task in a group uses the group's executor
+    """
+    task_def = task_def.replace("$CMD", '"poe_test_echo active=${POE_ACTIVE}"')
+    project_path = temp_pyproject(
+        f"""
+        [tool.poe]
+        executor = {{ type = "virtualenv", location = "no_such_venv" }}
+        [tool.poe.groups.grp]
+        executor = "simple"
+        [tool.poe.groups.grp.tasks]
+        composite = {task_def}
+        matched = "poe_test_echo active=simple"
+        """
+    )
+    result = run_poe("composite", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert "active=simple\n" in result.stdout
+
+
+def test_inline_subtask_executor_overrides_group_executor(run_poe, temp_pyproject):
+    """
+    A task defined inline within a task in a group can set its own executor
+    """
+    project_path = temp_pyproject(
+        """
+        [tool.poe.groups.grp]
+        executor = { type = "virtualenv", location = "no_such_venv" }
+        [tool.poe.groups.grp.tasks]
+        [[tool.poe.groups.grp.tasks.composite.sequence]]
+        cmd = "poe_test_echo active=${POE_ACTIVE}"
+        executor = "simple"
+        """
+    )
+    result = run_poe("composite", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "active=simple\n"
+
+
+def test_referenced_subtask_uses_its_own_group_executor(run_poe, temp_pyproject):
+    """
+    A task referenced from a task in another group uses its own group's executor
+    """
+    project_path = temp_pyproject(
+        """
+        [tool.poe]
+        executor = { type = "virtualenv", location = "no_such_venv" }
+        [tool.poe.groups.grp]
+        executor = "simple"
+        [tool.poe.groups.grp.tasks]
+        referenced = "poe_test_echo active=${POE_ACTIVE}"
+        [tool.poe.groups.other]
+        executor = { type = "virtualenv", location = "other_venv" }
+        [tool.poe.groups.other.tasks]
+        composite = ["referenced", { ref = "referenced" }]
+        """
+    )
+    result = run_poe("composite", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "active=simple\nactive=simple\n"

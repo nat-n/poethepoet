@@ -33,7 +33,7 @@ Subtask outputs are forwarded to the console with a prefix identifying the task,
 Available task options
 ----------------------
 
-``parallel`` tasks support all of the :doc:`standard task options <../options>` with the exception of ``use_exec`` and ``capture_stdout``.
+``parallel`` tasks support all of the :doc:`standard task options <../options>` with the exception of ``use_exec``, ``capture_stdout``, and ``executor``.
 
 The following options are also accepted:
 

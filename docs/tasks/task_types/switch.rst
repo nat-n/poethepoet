@@ -23,7 +23,7 @@ In the above example the control task is an :doc:`expression <expr>` that checks
 Available task options
 ----------------------
 
-``switch`` tasks support all of the :doc:`standard task options <../options>` with the exception of ``use_exec``.
+``switch`` tasks support all of the :doc:`standard task options <../options>` with the exception of ``use_exec`` and ``executor``.
 
 The following options are also accepted:
 

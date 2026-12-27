@@ -37,6 +37,13 @@ Inherited args are no longer passed as kwargs to script tasks
 
 A script task without parentheses, such as :toml:`script = "myapp:build"`, is now called with only the args it declares itself as keyword arguments. Args inherited from a parent task, including a switch task's args for its control and cases, are no longer passed. To pass an inherited arg to the function, name it in the call, for example :toml:`script = "myapp:build(target=target)"`.
 
+``executor`` on sequence, parallel and switch tasks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``executor`` option is now an error on ``sequence``, ``parallel`` and ``switch`` tasks. It was accepted before but had no effect, because their subtasks don't inherit it. To choose the executor for the subtasks, set ``executor`` on each subtask instead.
+
+Also, inline subtasks of a task in a :ref:`task group<Grouping tasks>` now use the group's executor, like the group's other tasks. Previously they used the project's executor.
+
 
 0.49.0
 ------

@@ -82,7 +82,12 @@ class TaskSpecFactory:
                     task_name=task_name,
                 )
             return self.create(
-                task_name, task_type, task_def, source=parent.source, parent=parent
+                task_name,
+                task_type,
+                task_def,
+                source=parent.source,
+                parent=parent,
+                group=parent.group,
             )
 
         if task_name not in self.__cache:
