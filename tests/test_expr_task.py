@@ -255,6 +255,9 @@ def test_expr_operator_operands_are_string_values(temp_pyproject, run_poe):
         """)
     result = run_poe("ops", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
+    assert result.capture == (
+        "Poe => (${POE_TEST_X:-fb}, ${POE_TEST_X:+alt}, ${POE_TEST_X:-42})\n"
+    )
     assert result.stdout == "('fb', '', '42')\n"
     assert result.stderr == ""
 
@@ -319,11 +322,70 @@ def test_expr_operator_operand_with_nested_expansion(temp_pyproject, run_poe):
     assert result.stderr == ""
 
     result = run_poe(
+        "nested", cwd=project_path, env={"POE_TEST_A": "", "POE_TEST_B": "b"}
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('pre-b', '')\n"
+    assert result.stderr == ""
+
+    result = run_poe(
         "nested", cwd=project_path, env={"POE_TEST_A": "a", "POE_TEST_B": "b"}
     )
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "('a', 'b-post')\n"
     assert result.stderr == ""
+
+
+def test_expr_operator_value_converted_explicitly(temp_pyproject, run_poe):
+    """
+    An operator value is a string even when the operand looks like a number, so it
+    must be converted explicitly to be used as one.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.next-port]
+        expr = "int(${PORT:-8000}) + 1"
+
+        [tool.poe.tasks.greet]
+        expr = "${NAME:-world}"
+
+        [tool.poe.tasks.unconverted]
+        expr = "${COUNT:-42} + 1"
+        """)
+    result = run_poe("next-port", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "8001\n"
+
+    result = run_poe("next-port", cwd=project_path, env={"PORT": "9000"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "9001\n"
+
+    result = run_poe("greet", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "world\n"
+
+    result = run_poe("unconverted", cwd=project_path)
+    assert result.code != 0
+    assert "TypeError" in result.stderr
+
+
+def test_expr_unparsable_operand_is_config_error(temp_pyproject, run_poe):
+    """
+    An operand that can't be parsed, like one with an unmatched quote, is reported
+    as a config error rather than crashing.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.bad]
+        expr = "${POE_TEST_X:-it's}"
+
+        [tool.poe.tasks.other]
+        cmd = "echo hi"
+        """)
+    result = run_poe("other", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'bad'\n"
+        "     | Invalid expression: Unexpected end of input with unmatched single quote"
+    ) in result.capture
 
 
 def test_expr_operator_values_dont_collide_with_vars(temp_pyproject, run_poe):
@@ -449,7 +511,7 @@ def test_expr_lazy_env_var(run_poe):
     """
     result = run_poe("git-dir", project="expr")
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "(True, 'True')\n"
+    assert result.stdout == "(True, 'True', True)\n"
     assert result.stderr == ""
 
 
@@ -463,7 +525,7 @@ def test_expr_alternate_operator_unset_var(temp_pyproject, run_poe):
         expr = "(${POE_TEST_UNSET:-1}, ${POE_TEST_UNSET:+2})"
 
         [tool.poe.tasks.fallback]
-        expr = "${POE_TEST_UNSET:+True} or False"
+        expr = "(${POE_TEST_UNSET:+True} or False,)"
 
         [tool.poe.tasks.pair]
         expr = "(${POE_TEST_UNSET:+1}, ${POE_TEST_SET:+2})"
@@ -475,12 +537,12 @@ def test_expr_alternate_operator_unset_var(temp_pyproject, run_poe):
 
     result = run_poe("fallback", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "False\n"
+    assert result.stdout == "(False,)\n"
     assert result.stderr == ""
 
     result = run_poe("fallback", cwd=project_path, env={"POE_TEST_UNSET": "1"})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "True\n"
+    assert result.stdout == "('True',)\n"
     assert result.stderr == ""
 
     result = run_poe("pair", cwd=project_path, env={"POE_TEST_SET": "x"})
@@ -502,7 +564,7 @@ def test_expr_nested_param_expansion_unset_var(temp_pyproject, run_poe):
         expr = "${POE_TEST_OUTER:+${POE_TEST_INNER}} == ''"
 
         [tool.poe.tasks.value-nested]
-        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER}}"
+        expr = "(${POE_TEST_OUTER:-${POE_TEST_INNER}},)"
         """)
     result = run_poe("default-nested", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
@@ -516,7 +578,7 @@ def test_expr_nested_param_expansion_unset_var(temp_pyproject, run_poe):
 
     result = run_poe("value-nested", cwd=project_path, env={"POE_TEST_INNER": "val"})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "val\n"
+    assert result.stdout == "('val',)\n"
     assert result.stderr == ""
 
 

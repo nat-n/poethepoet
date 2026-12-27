@@ -71,9 +71,11 @@ class ExprTask(PoeTask):
             """
             Perform validations on this TaskSpec that apply to a specific task type
             """
+            from ..helpers.parse.core import ParseError
+
             try:
                 self.task_type._substitute_env_vars(self.content.strip(), {})  # type: ignore[attr-defined]
-            except (ValueError, ExpressionParseError) as error:
+            except (ValueError, ExpressionParseError, ParseError) as error:
                 raise ConfigValidationError(f"Invalid expression: {error}")
 
     @classmethod

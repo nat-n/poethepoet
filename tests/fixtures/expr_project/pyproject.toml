@@ -100,7 +100,7 @@ expr = "xml.sax.saxutils.escape('<a>') + alias.escape('&') + alias.__name__ + os
 imports = ["xml.sax.saxutils", "xml.sax.saxutils as alias", "os.path"]
 
 [tool.poe.tasks.git-dir]
-expr = "(pathlib.Path(${POE_GIT_DIR}).joinpath('.git').exists(), ${POE_GIT_DIR:+True})"
+expr = "(pathlib.Path(${POE_GIT_DIR}).joinpath('.git').exists(), ${POE_GIT_DIR:+True}, ${POE_GIT_DIR:-unset} == ${POE_GIT_DIR})"
 imports = ["pathlib"]
 
 [tool.poe.tasks.undefined-call-target]

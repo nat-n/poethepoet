@@ -72,13 +72,12 @@ In this example the ``VIRTUAL_ENV`` environment variable is templated into the e
 
 Notice that the expression may be formatted over multiple lines, as in normal python code.
 
-Templated variables always resolve to strings, including with the default and alternate value operators, so convert them as needed:
+Templated variables always resolve to strings, including with the :ref:`default and alternate value operators <parameter-expansion-operators>`, so convert them as needed:
 
 .. code-block:: toml
 
   [tool.poe.tasks.next-port]
   expr = "int(${PORT:-8000}) + 1"
-
 
 
 Referencing imported modules in an expression
