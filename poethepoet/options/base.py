@@ -177,6 +177,9 @@ class PoeOptions:
         """
 
         resolved_key = self.get_field_attribute(key) or ""
+        if not resolved_key and key in self._disinherited_fields:
+            # A disinherited field can't be set, so it only has its declared default
+            return getattr(self.__class__, key) if default is NoValue else default
 
         if resolved_key in self.__dict__:
             return self.__dict__[resolved_key]

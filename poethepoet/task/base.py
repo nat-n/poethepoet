@@ -265,6 +265,10 @@ class PoeTask(metaclass=MetaPoeTask):
             """
             Validation rules that don't require any extra context go here.
             """
+            if (executor := self.get("executor")) is not None:
+                from ..executor import PoeExecutor
+
+                PoeExecutor.validate_partial_config(executor, option="executor")
 
         @classmethod
         def normalize(
@@ -491,12 +495,6 @@ class PoeTask(metaclass=MetaPoeTask):
 
                 for _ in ArgSpec.parse(self.options.args):
                     pass
-
-            # Composite tasks don't have this option, so give a default
-            if (executor := self.options.get("executor", None)) is not None:
-                from ..executor import PoeExecutor
-
-                PoeExecutor.validate_partial_config(executor, option="executor")
 
         def _task_validations(self, config: PoeConfig, task_specs: TaskSpecFactory):
             """
