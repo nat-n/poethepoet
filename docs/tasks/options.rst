@@ -38,10 +38,6 @@ The following options can be configured on your tasks and are not specific to an
 **executor** : ``str`` | ``dict[str, str | bool | list[str]]`` :ref:`📖<Configure the executor for a task>`
   Specify executor type and/or configuration for this task.
 
-  .. attention::
-
-    This option is only applicable to **cmd**, **shell**, **script**, and **expr** tasks. For a **sequence**, **parallel**, or **switch** task, set it on the subtasks instead.
-
 **verbosity** : ``int`` :ref:`📖<Configure task level verbosity>`
   Specify the verbosity level for this task, from -2 (least verbose) to 2 (most verbose), overriding the project level verbosity setting, which defaults to 0.
 
