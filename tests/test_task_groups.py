@@ -320,3 +320,24 @@ def test_invalid_group_executor_in_included_file_is_reported(run_poe, temp_pypro
         "Error: Invalid option 'groups.grp.executor': Unrecognized option 'bogus'"
     ) in result.capture
     assert result.stdout == ""
+
+
+def test_referenced_ungrouped_subtask_uses_project_executor(run_poe, temp_pyproject):
+    """
+    A task outside any group that is referenced from a task in a group uses the
+    project's executor, even when it's the default
+    """
+    project_path = temp_pyproject(
+        """
+        [tool.poe.tasks]
+        outside = "poe_test_echo outside=${POE_ACTIVE}"
+        [tool.poe.groups.grp]
+        executor = { type = "virtualenv", location = "no_such_venv" }
+        [tool.poe.groups.grp.tasks]
+        composite = ["outside", { ref = "outside" }]
+        """
+    )
+    result = run_poe("composite", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout.count("outside=") == 2
+    assert "outside=virtualenv" not in result.stdout
