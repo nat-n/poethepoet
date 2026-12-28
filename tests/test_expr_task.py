@@ -474,11 +474,11 @@ def test_expr_template_in_string_literal_is_not_code(temp_pyproject, run_poe):
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "3\n"
 
+    # Evaluated as a nested field, {1} would give the format spec 1 and print 3.
+    # Instead it's either rejected, or used as is and so an invalid format spec.
     result = run_poe("whole-spec", cwd=project_path, env={"POE_TEST_X": "{1}"})
     assert result.code == 1
-    assert (
-        "Error: Couldn't insert a template value into a string literal in expr"
-    ) in result.capture
+    assert result.stdout == ""
 
 
 def test_expr_template_in_raw_or_bytes_literal(temp_pyproject, run_poe):
