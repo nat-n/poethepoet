@@ -252,6 +252,16 @@ class PoeOptions:
         return cls._fields
 
     @classmethod
+    def get_config_names(cls) -> frozenset[str]:
+        """
+        Get the keys by which this type's options are given in config.
+        """
+        return frozenset(
+            annotation.metadata_get("config_name", attribute)
+            for attribute, annotation in cls.get_fields().items()
+        )
+
+    @classmethod
     def get_field_attribute(cls, field_name: str) -> str | None:
         """
         Lookup an attribute name from either the config_name or the attribute name.

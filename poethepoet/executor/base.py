@@ -662,22 +662,11 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 cls.validate_config({**config, "type": executor_type})
                 return
             except ConfigValidationError as error:
-                accepts_keys = _accepts_keys(executor_cls.ExecutorOptions, config)
-                errors.append((accepts_keys, error))
+                accepted = executor_cls.ExecutorOptions.get_config_names()
+                errors.append((accepted.issuperset(config), error))
         raise next(
             (error for accepts_keys, error in errors if accepts_keys), errors[0][1]
         )
-
-
-def _accepts_keys(options_cls: type[PoeOptions], config: Mapping[str, Any]) -> bool:
-    """
-    Check whether the given options class accepts every key in the config.
-    """
-    accepted = {
-        annotation.metadata_get("config_name", field_name)
-        for field_name, annotation in options_cls.get_fields().items()
-    }
-    return accepted.issuperset(config.keys())
 
 
 def _stop_coverage():

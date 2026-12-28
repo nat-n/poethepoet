@@ -460,6 +460,109 @@ def test_valid_task_and_group_executor_configs_are_accepted(
     assert result.stdout == "ok\n"
 
 
+@pytest.mark.parametrize(
+    ("cli_args", "config", "ignored_from"),
+    [
+        pytest.param(
+            ("-e", "simple"),
+            """
+            [tool.poe.tasks.show]
+            cmd = "poe_test_echo active=${POE_ACTIVE}"
+            executor = { location = "venv" }
+            """,
+            "task 'show', since executor type 'simple' (set by --executor)",
+            id="cli_type",
+        ),
+        pytest.param(
+            (),
+            """
+            [tool.poe.groups.grp]
+            executor = { location = "venv" }
+            [tool.poe.groups.grp.tasks.show]
+            cmd = "poe_test_echo active=${POE_ACTIVE}"
+            executor = "simple"
+            """,
+            "group 'grp', since executor type 'simple' (set by task 'show')",
+            id="task_type",
+        ),
+    ],
+)
+def test_untyped_executor_options_are_ignored_when_type_is_overridden(
+    temp_pyproject, run_poe, cli_args, config, ignored_from
+):
+    """
+    Executor options without a type that the type chosen by a more specific level
+    doesn't take are ignored, and reported in verbose output
+    """
+    project_path = temp_pyproject(
+        """
+        [tool.poe]
+        executor = { type = "virtualenv", location = "no_such_venv" }
+        """
+        + config
+    )
+    result = run_poe("-v", *cli_args, "show", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "active=simple\n"
+    assert f" . Ignoring executor option 'location' from {ignored_from}" in (
+        result.capture
+    )
+
+
+@pytest.mark.parametrize(
+    ("cli_args", "config", "expected_error"),
+    [
+        pytest.param(
+            (),
+            """
+            [tool.poe.tasks.show]
+            cmd = "poe_test_echo x"
+            executor = { isolated = true }
+            """,
+            "Invalid executor config from task 'show' for executor type 'simple' "
+            "(chosen by auto): Unrecognized option 'isolated'",
+            id="auto_chosen_type",
+        ),
+        pytest.param(
+            (),
+            """
+            [tool.poe.groups.grp]
+            executor = "simple"
+            [tool.poe.groups.grp.tasks.show]
+            cmd = "poe_test_echo x"
+            executor = { location = "venv" }
+            """,
+            "Invalid executor config from task 'show' for executor type 'simple' "
+            "(set by group 'grp'): Unrecognized option 'location'",
+            id="inherited_type",
+        ),
+        pytest.param(
+            ("-X", "bogus=1"),
+            """
+            [tool.poe.tasks.show]
+            cmd = "poe_test_echo x"
+            executor = "simple"
+            """,
+            "Invalid executor config from --executor-opt for executor type 'simple' "
+            "(set by task 'show'): Unrecognized option 'bogus'",
+            id="cli_option",
+        ),
+    ],
+)
+def test_inapplicable_executor_option_error_names_its_source(
+    temp_pyproject, run_poe, cli_args, config, expected_error
+):
+    """
+    An executor option that the task's executor type doesn't take is reported with
+    where it came from and how the type was chosen
+    """
+    project_path = temp_pyproject(config)
+    result = run_poe(*cli_args, "show", cwd=project_path)
+    assert result.code == 1
+    assert f"Error: {expected_error}\n" in result.capture
+    assert result.stdout == ""
+
+
 def _make_shell_script(bin_dir: Path, name: str, content: str) -> Path:
     """
     Create an executable posix shell script with the given content

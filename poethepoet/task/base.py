@@ -783,6 +783,7 @@ class PoeTask(metaclass=MetaPoeTask):
             group_executor_config=(
                 self.spec.group.executor if self.spec.group else None
             ),
+            group_name=self.spec.group.name if self.spec.group else None,
             capture_stdout=self.capture_stdout,
             resolve_python=resolve_python,
             delegate_dry_run=delegate_dry_run,

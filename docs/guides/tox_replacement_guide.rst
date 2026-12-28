@@ -95,6 +95,8 @@ Or run tests for a specific version:
 Advanced configurations
 -----------------------
 
+The examples below assume the project uses the uv executor, as configured above.
+
 Testing with different dependency sets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

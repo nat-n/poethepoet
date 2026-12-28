@@ -6,7 +6,7 @@ import re
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from .exceptions import ExecutionError
+from .exceptions import ConfigValidationError, ExecutionError
 from .executor import PoeExecutor
 from .io import PoeIO
 from .shutdown import ShutdownManager
@@ -43,6 +43,7 @@ class ContextProtocol(Protocol):
         *,
         executor_config: Mapping[str, str] | None = None,
         group_executor_config: Mapping[str, str] | None = None,
+        group_name: str | None = None,
         capture_stdout: str | bool = False,
         resolve_python: bool = False,
         delegate_dry_run: bool = False,
@@ -231,6 +232,7 @@ class RunContext:
         *,
         executor_config: Mapping[str, str] | None = None,
         group_executor_config: Mapping[str, str] | None = None,
+        group_name: str | None = None,
         capture_stdout: str | bool = False,
         resolve_python: bool = False,
         delegate_dry_run: bool = False,
@@ -251,6 +253,9 @@ class RunContext:
             executor_config=self._resolve_executor_config(
                 task_level_config=executor_config,
                 group_level_config=group_executor_config,
+                task_name=invocation[0],
+                group_name=group_name,
+                io=io,
             ),
             env=env,
             working_dir=working_dir,
@@ -264,6 +269,10 @@ class RunContext:
         self,
         task_level_config: Mapping[str, str] | None,
         group_level_config: Mapping[str, str] | None = None,
+        *,
+        task_name: str | None = None,
+        group_name: str | None = None,
+        io: PoeIO | None = None,
     ):
         """
         Executor config is resolved from (in order of precedence):
@@ -271,23 +280,37 @@ class RunContext:
         - the task level executor option
         - the group level executor option
         - the global level executor option
+
+        The executor type comes from the most specific of these that sets one. Config
+        that sets a different type is ignored. Config without a type extends the final
+        type, except that options the final type doesn't take are ignored if a more
+        specific level chose that type explicitly.
         """
 
         assert self.ui
 
-        # Any config that explicitly contradicts the final type will be ignored
-        final_type: str = (
-            self.ui["executor"]
-            or (task_level_config or {}).get("type")
-            or (group_level_config or {}).get("type")
-            or self.config.executor["type"]
+        layers: list[tuple[str, Mapping[str, Any] | None]] = [
+            ("the project", self.config.executor),
+            (f"group {group_name!r}", group_level_config),
+            (f"task {task_name!r}", task_level_config),
+            (
+                "--executor",
+                {"type": self.ui["executor"]} if self.ui["executor"] else None,
+            ),
+        ]
+        type_level, declared_type = max(
+            (level, layer_config["type"])
+            for level, (_, layer_config) in enumerate(layers)
+            if layer_config and layer_config.get("type")
         )
+        type_source = layers[type_level][0]
 
         # Resolve the final_type and executor class to get its options schema
-        executor_cls = PoeExecutor.resolve_implementation(self, final_type)
+        executor_cls = PoeExecutor.resolve_implementation(self, declared_type)
         assert executor_cls.__key__
         final_type = executor_cls.__key__
         options_cls = executor_cls.ExecutorOptions
+        accepted_options = options_cls.get_config_names()
 
         executor_options = cast("list[tuple[str,str]]", self.ui["executor_options"])
         cli_config: dict[str, str | bool | list[str | bool]] = {}
@@ -308,22 +331,40 @@ class RunContext:
         if self.ui["executor"]:
             cli_config["type"] = cast("str", self.ui["executor"])
 
+        type_note = (
+            "chosen by auto" if declared_type == "auto" else f"set by {type_source}"
+        )
         result: dict[str, str | bool | list[str | bool]] = {"type": final_type}
-        if self.config.executor["type"] == final_type:
-            result.update(self.config.executor)
-        if (
-            group_level_config
-            and group_level_config.get("type", final_type) == final_type
+        for level, (source, layer_config) in enumerate(
+            [*layers[:3], ("--executor-opt", cli_config)]
         ):
-            result.update(group_level_config)
-        if (
-            task_level_config
-            and task_level_config.get("type", final_type) == final_type
-        ):
-            result.update(task_level_config)
-
-        # Always take CLI overrides from --executor or --executor-opt
-        result.update(cli_config)
+            if not layer_config:
+                continue
+            layer_type = layer_config.get("type")
+            if layer_type is not None and layer_type != final_type and level < 3:
+                # Config for a different executor type doesn't apply
+                continue
+            for option, option_value in layer_config.items():
+                if option == "type" or option in accepted_options:
+                    result[option] = option_value
+                elif (
+                    layer_type is None
+                    and declared_type != "auto"
+                    and type_level > level
+                ):
+                    # This config extends whichever type is used, and a more
+                    # specific level chose one that doesn't take this option
+                    (io or self.ui.io).print_debug(
+                        f" . Ignoring executor option {option!r} from {source}, "
+                        f"since executor type {final_type!r} ({type_note}) "
+                        "doesn't take it",
+                        message_verbosity=1,
+                    )
+                else:
+                    raise ConfigValidationError(
+                        f"Invalid executor config from {source} for executor type "
+                        f"{final_type!r} ({type_note}): Unrecognized option {option!r}"
+                    )
 
         return result
 
@@ -358,6 +399,7 @@ class InitializationContext:
         *,
         executor_config: Mapping[str, str] | None = None,
         group_executor_config: Mapping[str, str] | None = None,
+        group_name: str | None = None,
         capture_stdout: str | bool = False,
         resolve_python: bool = False,
         delegate_dry_run: bool = False,
