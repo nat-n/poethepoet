@@ -540,6 +540,33 @@ def test_untyped_executor_options_are_ignored_when_type_is_overridden(
     )
 
 
+def test_untyped_executor_options_extend_a_type_chosen_on_the_cli(
+    temp_pyproject, run_poe
+):
+    """
+    Executor options without a type that the type chosen with --executor takes are
+    kept and used
+    """
+    project_path = temp_pyproject("""
+        [tool.poe]
+        executor = "simple"
+
+        [tool.poe.tasks.show]
+        cmd = "poe_test_echo x"
+        executor = { location = "custom_venv" }
+        """)
+    result = run_poe("-e", "virtualenv", "show", cwd=project_path)
+    assert result.code == 1
+    error_line = next(
+        line for line in result.capture.splitlines() if line.startswith("Error: ")
+    )
+    assert error_line.startswith(
+        "Error: Could not find valid virtualenv at configured location: "
+    )
+    assert error_line.endswith("custom_venv")
+    assert result.stdout == ""
+
+
 @pytest.mark.parametrize(
     ("cli_args", "config", "expected_error"),
     [
@@ -553,6 +580,17 @@ def test_untyped_executor_options_are_ignored_when_type_is_overridden(
             "Invalid executor config from task 'show' for executor type 'simple' "
             "(chosen by auto): Unrecognized option 'isolated'",
             id="auto_chosen_type",
+        ),
+        pytest.param(
+            ("-e", "auto"),
+            """
+            [tool.poe.tasks.show]
+            cmd = "poe_test_echo x"
+            executor = { isolated = true }
+            """,
+            "Invalid executor config from task 'show' for executor type 'simple' "
+            "(chosen by auto): Unrecognized option 'isolated'",
+            id="cli_auto_type",
         ),
         pytest.param(
             (),
