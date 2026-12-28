@@ -117,9 +117,11 @@ class ExprTask(PoeTask):
 
         imports = self.spec.options.imports
 
-        # The env values class takes a name that no arg has, as args share its scope
+        # The env values class takes a name that no arg or import has, as they share
+        # its scope
+        taken_names = {*named_arg_values, *_get_import_names(imports)}
         env_class = "__env"
-        while env_class in named_arg_values:
+        while env_class in taken_names:
             env_class += "_"
 
         expr, env_values = self.parse_content(
@@ -258,7 +260,11 @@ class ExprTask(PoeTask):
         while marker_prefix in content or marker_prefix in literal_text:
             marker_prefix += "_"
         markers = [f"{marker_prefix}{index}__" for index in range(len(params))]
-        literal_markers = "\0".join(_iter_literal_values(render(markers)))
+        # A template is in a literal if its marker is in a literal and isn't also a
+        # name, as a debug f-string like f"{${X}=}" copies its expression into one
+        marker_source = render(markers)
+        literal_markers = "\0".join(_iter_literal_values(marker_source))
+        code_markers = _get_names(marker_source)
 
         # Generated names must not collide with variables referenced directly
         plain_names = {node.param_name for node in params if not node.operation}
@@ -271,7 +277,7 @@ class ExprTask(PoeTask):
         replacements: list[str] = []
         for node, marker in zip(params, markers, strict=True):
             value = node.expand(env)
-            if marker in literal_markers:
+            if marker in literal_markers and marker not in code_markers:
                 literal_values[marker] = value
                 replacements.append(marker)
                 continue
@@ -316,6 +322,20 @@ def _iter_literal_values(source: str) -> Iterator[str]:
                 yield node.value.decode("utf-8", "surrogateescape")
 
 
+def _get_names(source: str) -> set[str]:
+    """
+    Return the names used in the given source, or none if it isn't a valid
+    expression.
+    """
+    import ast
+
+    try:
+        tree = ast.parse(source, mode="eval")
+    except (SyntaxError, RecursionError, MemoryError):
+        return set()
+    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+
+
 def _insert_literal_values(
     source: str, content: str, literal_values: Mapping[str, str]
 ) -> str:
@@ -344,6 +364,16 @@ def _insert_literal_values(
                     node.value = insert_values(
                         node.value.decode("utf-8", "surrogateescape")
                     ).encode("utf-8", "surrogateescape")
+        # A t-string interpolation keeps a copy of its source, which ast.unparse writes
+        # as is, so it's generated again from the edited expression
+        interpolation_cls = getattr(ast, "Interpolation", None)
+        for node in ast.walk(tree):
+            if (
+                interpolation_cls
+                and isinstance(node, interpolation_cls)
+                and marker_pattern.search(node.str)
+            ):
+                node.str = ast.unparse(node.value)
         expression = ast.unparse(tree)
         # The generated source must have exactly the syntax tree that was edited, and
         # be on one line so that no line breaks in literals are stripped later
@@ -361,13 +391,14 @@ def _insert_literal_values(
 def _normalize_tree(tree: ast.AST):
     """
     Remove details from the given syntax tree, in place, that don't change what the
-    expression means: empty literal parts of f-strings, which aren't kept by every
-    Python version, and the u prefix of a string.
+    expression means: empty literal parts of f-strings and t-strings, which aren't
+    kept by every Python version, and the u prefix of a string.
     """
     import ast
 
+    template_str_cls = getattr(ast, "TemplateStr", ast.JoinedStr)
     for node in ast.walk(tree):
-        if isinstance(node, ast.JoinedStr):
+        if isinstance(node, ast.JoinedStr | template_str_cls):
             node.values = [
                 part
                 for part in node.values

@@ -612,6 +612,68 @@ def test_expr_template_in_literal_edge_cases(temp_pyproject, run_poe):
     assert result.stderr == ""
 
 
+def test_expr_template_in_debug_fstring(temp_pyproject, run_poe):
+    """
+    A template in the expression of a debug f-string like f"{${X}=}" is a value in
+    code, even though Python copies the expression into the label as a literal. A
+    template in a literal there is still inserted as text.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.direct]
+        expr = 'f"{${POE_TEST_X}=}"'
+
+        [tool.poe.tasks.call]
+        expr = 'f"{len(${POE_TEST_X})=}"'
+
+        [tool.poe.tasks.conversion]
+        expr = 'f"{${POE_TEST_X}=!s}"'
+
+        [tool.poe.tasks.literal]
+        expr = \"\"\"f"{'${POE_TEST_X}'=}" \"\"\"
+        """)
+    env = {"POE_TEST_X": "abc"}
+    for task, expected_end in (
+        ("direct", "='abc'\n"),
+        ("call", ")=3\n"),
+        ("conversion", "=abc\n"),
+    ):
+        result = run_poe(task, cwd=project_path, env=env)
+        assert result.code == 0, result.capture + result.stderr
+        assert result.stdout.endswith(expected_end)
+        assert result.stderr == ""
+
+    result = run_poe("literal", cwd=project_path, env=env)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "'abc'='abc'\n"
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="t-strings need Python 3.14")
+def test_expr_template_in_tstring(temp_pyproject, run_poe):
+    """
+    A template in a t-string is inserted as text in its literal parts and in
+    literals inside its interpolations, which also report the inserted value in
+    their expression text.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.tstring]
+        expr = \"\"\"(
+          t"${POE_TEST_X}".strings, t"{1}${POE_TEST_X}".strings,
+          t"{'${POE_TEST_X}'}".interpolations[0].value,
+          t"{len('${POE_TEST_X}')}".interpolations[0].value,
+          t"{'${POE_TEST_X}'}".interpolations[0].expression,
+        )\"\"\"
+        """)
+    result = run_poe("tstring", cwd=project_path, env={"POE_TEST_X": "abc"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "(('abc',), ('', 'abc'), 'abc', 3, \"'abc'\")\n"
+    assert result.stderr == ""
+
+    result = run_poe("tstring", cwd=project_path, env={"POE_TEST_X": ""})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "(('',), ('', ''), '', 0, \"''\")\n"
+    assert result.stderr == ""
+
+
 def test_expr_template_in_raw_or_bytes_literal(temp_pyproject, run_poe):
     """
     A template in a raw string gets the value as is, and in a bytes literal gets
@@ -644,6 +706,22 @@ def test_expr_arg_named_like_env_class(temp_pyproject, run_poe):
     )
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "('arg', 'x', 'x')\n"
+    assert result.stderr == ""
+
+
+def test_expr_env_class_avoids_import_names(temp_pyproject, run_poe):
+    """
+    The env values class doesn't take the name of an import either.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.show]
+        expr = "(__env, __env_.pi, ${POE_TEST_X})"
+        args = ["__env"]
+        imports = ["math as __env_"]
+        """)
+    result = run_poe("show", "--env", "arg", cwd=project_path, env={"POE_TEST_X": "x"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('arg', 3.141592653589793, 'x')\n"
     assert result.stderr == ""
 
 
