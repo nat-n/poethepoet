@@ -615,6 +615,11 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
             )
 
         executor_type = config["type"]
+        if not isinstance(executor_type, str):
+            raise ConfigValidationError(
+                "Option 'type' must have a value of type: str",
+                global_option="executor.type",
+            )
         if executor_type == "auto":
             extra_options = set(config.keys()) - {"type"}
             if extra_options:

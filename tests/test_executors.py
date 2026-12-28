@@ -298,6 +298,26 @@ def test_global_executor_config_rejects_wrong_value_type(temp_pyproject, run_poe
     assert result.stdout == ""
 
 
+def test_global_executor_config_rejects_non_string_type(temp_pyproject, run_poe):
+    """
+    A project executor type that isn't a string is reported, rather than crashing
+    """
+    project_path = temp_pyproject("""
+            [tool.poe]
+            executor = { type = ["simple"] }
+
+            [tool.poe.tasks]
+            greet = "poe_test_echo hi"
+        """)
+    result = run_poe("greet", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid global option 'executor.type'\n"
+        "     | Option 'type' must have a value of type: str\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
 @pytest.mark.parametrize(
     ("project_executor", "task_def", "expected_error"),
     [
@@ -318,6 +338,12 @@ def test_global_executor_config_rejects_wrong_value_type(temp_pyproject, run_poe
             'executor = { type = "auto", location = "venv" }',
             "Unexpected keys for executor config: {'location'}",
             id="auto_with_options",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { type = ["simple"] }',
+            "Option 'type' must have a value of type: str",
+            id="non_string_type",
         ),
         pytest.param(
             '"simple"',
@@ -384,6 +410,11 @@ def test_task_executor_config_is_validated_when_running_another_task(
             '{ type = "auto", location = "venv" }',
             "Unexpected keys for executor config: {'location'}",
             id="auto_with_options",
+        ),
+        pytest.param(
+            "{ type = [] }",
+            "Option 'type' must have a value of type: str",
+            id="non_string_type",
         ),
         pytest.param(
             '{ type = "virtualenv", bogus = "x" }',
