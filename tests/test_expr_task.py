@@ -512,6 +512,9 @@ def test_expr_error_quotes_content_as_written(temp_pyproject, run_poe):
     project_path = temp_pyproject("""
         [tool.poe.tasks.walrus]
         expr = "('${POE_TEST_X}', ${POE_TEST_X}, ${POE_TEST_X:-x}, (y := 1))"
+
+        [tool.poe.tasks.syntax]
+        expr = "'${POE_TEST_X}' + "
         """)
     result = run_poe("walrus", cwd=project_path, env={"POE_TEST_X": "s3cret"})
     assert result.code == 1
@@ -520,6 +523,13 @@ def test_expr_error_quotes_content_as_written(temp_pyproject, run_poe):
         " ('${POE_TEST_X}', ${POE_TEST_X}, ${POE_TEST_X:-x}, (y := 1))"
     ) in result.capture
     assert "s3cret" not in result.capture + result.stderr
+
+    result = run_poe("syntax", cwd=project_path, env={"POE_TEST_X": "s3cret"})
+    assert result.code == 1
+    assert (
+        "Error: Invalid expr content: '${POE_TEST_X}' +\n"
+        "     | From: SyntaxError('invalid syntax')"
+    ) in result.capture
 
 
 def test_expr_template_in_literal_with_line_break(temp_pyproject, run_poe):

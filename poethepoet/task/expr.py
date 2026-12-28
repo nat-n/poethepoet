@@ -201,8 +201,14 @@ class ExprTask(PoeTask):
                 allowed_vars={"sys", env_class, *imports, *_get_import_names(imports)},
             )
         except ExpressionParseError as error:
-            # Quote the expression as written, not with its templates substituted
-            raise ExpressionParseError(error.msg.replace(expression, content)) from None
+            # Quote the expression as written, not with its templates substituted, and
+            # keep only the reason for a syntax error, as its details quote the source
+            cause = error.__cause__
+            if isinstance(cause, SyntaxError):
+                cause = SyntaxError(cause.msg)
+            raise ExpressionParseError(
+                error.msg.replace(expression, content)
+            ) from cause
         # Values are inserted into string literals only once the expression is
         # validated, so that error messages don't include them
         if literal_values:
