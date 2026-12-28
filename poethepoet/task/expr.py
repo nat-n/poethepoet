@@ -192,11 +192,15 @@ class ExprTask(PoeTask):
             content, env, env_class
         )
 
-        expression = resolve_expression(
-            source=expression,
-            arguments=set(args or ()),
-            allowed_vars={"sys", env_class, *imports, *_get_import_names(imports)},
-        )
+        try:
+            expression = resolve_expression(
+                source=expression,
+                arguments=set(args or ()),
+                allowed_vars={"sys", env_class, *imports, *_get_import_names(imports)},
+            )
+        except ExpressionParseError as error:
+            # Quote the expression as written, not with its templates substituted
+            raise ExpressionParseError(error.msg.replace(expression, content)) from None
         # Values are inserted into string literals only once the expression is
         # validated, so that error messages don't include them
         if literal_values:

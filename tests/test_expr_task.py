@@ -504,18 +504,21 @@ def test_expr_template_in_literal_with_marker_like_text(temp_pyproject, run_poe)
         assert result.stderr == ""
 
 
-def test_expr_template_in_literal_value_not_in_errors(temp_pyproject, run_poe):
+def test_expr_error_quotes_content_as_written(temp_pyproject, run_poe):
     """
-    The value of a template in a string literal isn't included in the message of an
-    error about the expression.
+    An error about the expression quotes it as written in the task, rather than with
+    its templates substituted, and so never includes their values.
     """
     project_path = temp_pyproject("""
         [tool.poe.tasks.walrus]
-        expr = "('${POE_TEST_X}', (y := 1))"
+        expr = "('${POE_TEST_X}', ${POE_TEST_X}, ${POE_TEST_X:-x}, (y := 1))"
         """)
     result = run_poe("walrus", cwd=project_path, env={"POE_TEST_X": "s3cret"})
     assert result.code == 1
-    assert "Expression should not include named expressions" in result.capture
+    assert (
+        "Error: Expression should not include named expressions:"
+        " ('${POE_TEST_X}', ${POE_TEST_X}, ${POE_TEST_X:-x}, (y := 1))"
+    ) in result.capture
     assert "s3cret" not in result.capture + result.stderr
 
 
