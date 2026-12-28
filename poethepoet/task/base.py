@@ -318,6 +318,13 @@ class PoeTask(metaclass=MetaPoeTask):
             self.group = group
 
         def _parse_options(self, task_def: dict[str, Any]) -> PoeTask.TaskOptions:
+            if "executor" in task_def:
+                from ..config.primitives import ExecutorConfig
+
+                executor = ExecutorConfig.wrap(
+                    task_def["executor"], f"task {self.name!r}"
+                )
+                task_def = {**task_def, "executor": executor}
             try:
                 return next(  # type: ignore[return-value]
                     self.task_type.TaskOptions.parse(
@@ -781,7 +788,6 @@ class PoeTask(metaclass=MetaPoeTask):
             group_executor_config=(
                 self.spec.group.executor if self.spec.group else None
             ),
-            group_name=self.spec.group.name if self.spec.group else None,
             capture_stdout=self.capture_stdout,
             resolve_python=resolve_python,
             delegate_dry_run=delegate_dry_run,

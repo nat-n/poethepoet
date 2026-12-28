@@ -6,6 +6,7 @@ import re
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
+from .config.primitives import ExecutorConfig
 from .exceptions import ConfigValidationError, ExecutionError
 from .executor import PoeExecutor
 from .io import PoeIO
@@ -43,7 +44,6 @@ class ContextProtocol(Protocol):
         *,
         executor_config: Mapping[str, str] | None = None,
         group_executor_config: Mapping[str, str] | None = None,
-        group_name: str | None = None,
         capture_stdout: str | bool = False,
         resolve_python: bool = False,
         delegate_dry_run: bool = False,
@@ -232,7 +232,6 @@ class RunContext:
         *,
         executor_config: Mapping[str, str] | None = None,
         group_executor_config: Mapping[str, str] | None = None,
-        group_name: str | None = None,
         capture_stdout: str | bool = False,
         resolve_python: bool = False,
         delegate_dry_run: bool = False,
@@ -253,8 +252,6 @@ class RunContext:
             executor_config=self._resolve_executor_config(
                 task_level_config=executor_config,
                 group_level_config=group_executor_config,
-                task_name=invocation[0],
-                group_name=group_name,
                 io=io,
             ),
             env=env,
@@ -270,8 +267,6 @@ class RunContext:
         task_level_config: Mapping[str, str] | None,
         group_level_config: Mapping[str, str] | None = None,
         *,
-        task_name: str | None = None,
-        group_name: str | None = None,
         io: PoeIO | None = None,
     ):
         """
@@ -289,21 +284,29 @@ class RunContext:
 
         assert self.ui
 
-        layers: list[tuple[str, Mapping[str, Any] | None]] = [
-            ("the project", self.config.executor),
-            (f"group {group_name!r}", group_level_config),
-            (f"task {task_name!r}", task_level_config),
-            (
-                "--executor",
-                {"type": self.ui["executor"]} if self.ui["executor"] else None,
-            ),
+        cli_type = cast("str | None", self.ui["executor"])
+        layers = [
+            self.config.executor,
+            group_level_config,
+            task_level_config,
+            ExecutorConfig({"type": cli_type}, source="--executor")
+            if cli_type
+            else None,
+        ]
+        # Each layer is labelled by where it was configured, for messages
+        sources = [
+            getattr(layer_config, "source", None) or fallback
+            for layer_config, fallback in zip(
+                layers,
+                ("the project", "the task's group", "the task", "--executor"),
+                strict=True,
+            )
         ]
         type_level, declared_type = max(
             (level, layer_config["type"])
-            for level, (_, layer_config) in enumerate(layers)
+            for level, layer_config in enumerate(layers)
             if layer_config and layer_config.get("type")
         )
-        type_source = layers[type_level][0]
 
         # Resolve the final_type and executor class to get its options schema
         executor_cls = PoeExecutor.resolve_implementation(self, declared_type)
@@ -328,15 +331,20 @@ class RunContext:
             else:
                 cli_config[opt] = value
 
-        if self.ui["executor"]:
-            cli_config["type"] = cast("str", self.ui["executor"])
-
         type_note = (
-            "chosen by auto" if declared_type == "auto" else f"set by {type_source}"
+            "chosen by auto"
+            if declared_type == "auto"
+            else f"set by {sources[type_level]}"
         )
+
+        if cli_type:
+            cli_config["type"] = cli_type
+        # --executor-opt takes the place of the --executor layer, and always applies
+        layers[3] = ExecutorConfig(cli_config, source="--executor-opt")
+        sources[3] = "--executor-opt"
         result: dict[str, str | bool | list[str | bool]] = {"type": final_type}
         for level, (source, layer_config) in enumerate(
-            [*layers[:3], ("--executor-opt", cli_config)]
+            zip(sources, layers, strict=True)
         ):
             if not layer_config:
                 continue
@@ -399,7 +407,6 @@ class InitializationContext:
         *,
         executor_config: Mapping[str, str] | None = None,
         group_executor_config: Mapping[str, str] | None = None,
-        group_name: str | None = None,
         capture_stdout: str | bool = False,
         resolve_python: bool = False,
         delegate_dry_run: bool = False,
