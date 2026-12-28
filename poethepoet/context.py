@@ -252,7 +252,6 @@ class RunContext:
             executor_config=self._resolve_executor_config(
                 task_level_config=executor_config,
                 group_level_config=group_executor_config,
-                io=io,
             ),
             env=env,
             working_dir=working_dir,
@@ -266,8 +265,6 @@ class RunContext:
         self,
         task_level_config: Mapping[str, str] | None,
         group_level_config: Mapping[str, str] | None = None,
-        *,
-        io: PoeIO | None = None,
     ):
         """
         Executor config is resolved from (in order of precedence):
@@ -362,7 +359,7 @@ class RunContext:
                 ):
                     # This config extends whichever type is used, and a more
                     # specific level chose one that doesn't take this option
-                    (io or self.ui.io).print_debug(
+                    self.ui.io.print_debug(
                         f" . Ignoring executor option {option!r} from {source}, "
                         f"since executor type {final_type!r} ({type_note}) "
                         "doesn't take it",
