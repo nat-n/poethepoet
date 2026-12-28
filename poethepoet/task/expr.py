@@ -341,9 +341,10 @@ def _insert_literal_values(
         expression = ast.unparse(tree)
         # The generated source must have exactly the syntax tree that was edited, and
         # be on one line so that no line breaks in literals are stripped later
-        matches_tree = _normalized_dump(
-            ast.parse(expression, mode="eval")
-        ) == _normalized_dump(tree)
+        generated_tree = ast.parse(expression, mode="eval")
+        _normalize_tree(tree)
+        _normalize_tree(generated_tree)
+        matches_tree = ast.dump(generated_tree) == ast.dump(tree)
     except (SyntaxError, ValueError, UnicodeError):
         raise error from None
     if not matches_tree or "\n" in expression or "\r" in expression:
@@ -351,11 +352,11 @@ def _insert_literal_values(
     return expression
 
 
-def _normalized_dump(tree: ast.AST) -> str:
+def _normalize_tree(tree: ast.AST):
     """
-    Dump the syntax tree without details that don't change what the expression
-    means: empty literal parts of f-strings, which aren't kept by every Python
-    version, and the u prefix of a string.
+    Remove details from the given syntax tree, in place, that don't change what the
+    expression means: empty literal parts of f-strings, which aren't kept by every
+    Python version, and the u prefix of a string.
     """
     import ast
 
@@ -368,4 +369,3 @@ def _normalized_dump(tree: ast.AST) -> str:
             ]
         elif isinstance(node, ast.Constant):
             node.kind = None
-    return ast.dump(tree)
