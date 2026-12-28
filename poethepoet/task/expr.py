@@ -318,9 +318,11 @@ def _find_params_in_literals(
         if isinstance(node.value, str) and marker_pattern.search(node.value):
             for match in marker_pattern.finditer(node.value):
                 literal_params[int(match[1])] = id(node) in fstring_parts
-            expected_literals[
-                marker_pattern.sub(lambda match: values[int(match[1])], node.value)
-            ] += 1
+            # An empty part of an f-string isn't kept as a literal, and is safe
+            if expected := marker_pattern.sub(
+                lambda match: values[int(match[1])], node.value
+            ):
+                expected_literals[expected] += 1
     return literal_params, expected_literals
 
 

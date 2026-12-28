@@ -431,6 +431,49 @@ def test_expr_template_in_string_literal(temp_pyproject, run_poe):
     assert result.stdout == "3.1416\n"
 
 
+def test_expr_template_in_string_literal_is_not_code(temp_pyproject, run_poe):
+    """
+    A value inserted into a string literal stays text, even if it looks like code
+    that would close the literal. An empty value can make up a whole f-string part.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.literals]
+        expr = \"\"\"(
+          '<${POE_TEST_X}>', "<${POE_TEST_X}>", f'<${POE_TEST_X}>', f'${POE_TEST_X}'
+        )\"\"\"
+
+        [tool.poe.tasks.whole-spec]
+        expr = "f'{3:${POE_TEST_X}}'"
+        """)
+    for payload in (
+        "' + str(1 + 1) + '",
+        "\\\\' + str(1 + 1) + \\\\'",
+        '" + str(1 + 1) + "',
+        "{1 + 1}",
+        "}{1 + 1}{",
+        "line\nbreak",
+    ):
+        result = run_poe("literals", cwd=project_path, env={"POE_TEST_X": payload})
+        assert result.code == 0, result.capture + result.stderr
+        expected = (f"<{payload}>", f"<{payload}>", f"<{payload}>", payload)
+        assert result.stdout == f"{expected!r}\n"
+        assert result.stderr == ""
+
+    result = run_poe("literals", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('<>', '<>', '<>', '')\n"
+
+    result = run_poe("whole-spec", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "3\n"
+
+    result = run_poe("whole-spec", cwd=project_path, env={"POE_TEST_X": "{1}"})
+    assert result.code == 1
+    assert (
+        "Error: Couldn't insert a template value into a string literal in expr"
+    ) in result.capture
+
+
 def test_expr_template_in_raw_or_bytes_literal(temp_pyproject, run_poe):
     """
     A template in a raw string works if its value needs no escaping, and is an error
