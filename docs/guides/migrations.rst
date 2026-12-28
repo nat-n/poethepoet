@@ -35,7 +35,7 @@ Poe now looks up a task's executable on the ``PATH`` the task runs with, instead
 Operator values in expr tasks are strings
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In expr tasks, templated variables now always resolve to strings, including with the ``:-`` and ``:+`` operators. Previously the operand was inserted into the expression as Python source, so ``${COUNT:-42}`` gave the number ``42`` when ``COUNT`` was unset, and ``${NAME:-world}`` failed unless the task had an arg named ``world``. To get a number back, convert it explicitly, for example :toml:`expr = "int(${COUNT:-42}) + 1"`. If you quoted an operand to get a string, as in ``${NAME:-\'world\'}``, drop the quotes and write ``${NAME:-world}``.
+In expr tasks, templated variables now always resolve to strings, including with the ``:-`` and ``:+`` operators. Previously the operand was inserted into the expression as Python source, so ``${COUNT:-42}`` gave the number ``42`` when ``COUNT`` was unset, and ``${NAME:-world}`` gave the value of an arg named ``world``, or failed if there was none. To fall back to a Python value, write it outside the template, for example :toml:`expr = "int(${COUNT} or 42) + 1"` or :toml:`expr = "${NAME} or world"`. If you quoted an operand to get a string, as in ``${NAME:-\'world\'}``, drop the quotes.
 
 Inherited args are no longer passed as kwargs to script tasks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
