@@ -1958,7 +1958,7 @@
           "type": "string"
         },
         "control": {
-          "description": "A required definition for a task to be executed to determine which case\ntask to run.",
+          "description": "A required definition for a task to be executed to determine which case\ntask to run. It can't declare args, deps, uses, uses_env or capture_stdout.",
           "oneOf": [
             { "type": "string" },
             { "$ref": "#/definitions/expr_task" },
@@ -2102,7 +2102,7 @@
           ]
         },
         "control": {
-          "description": "A required definition for a task to be executed to determine which case\ntask to run.",
+          "description": "A required definition for a task to be executed to determine which case\ntask to run. It can't declare args, deps, uses, uses_env or capture_stdout.",
           "oneOf": [
             { "type": "string" },
             { "$ref": "#/definitions/expr_task" },

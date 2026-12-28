@@ -129,6 +129,29 @@ def test_switch_case_schema_accepts_scalar_values(case: object) -> None:
     assert not list(validator.iter_errors(config))
 
 
+@pytest.mark.parametrize(
+    "control",
+    [
+        "echo 1",
+        {"cmd": "echo 1", "env": {"A": "1"}, "verbosity": 1, "help": "x"},
+        {"expr": "1", "cwd": "."},
+    ],
+    ids=["string", "cmd-with-options", "expr-with-cwd"],
+)
+def test_switch_control_schema_accepts_allowed_options(control: object) -> None:
+    """
+    The control task can still declare options other than args, deps, uses, uses_env
+    and capture_stdout
+    """
+    from jsonschema import Draft7Validator
+
+    from poethepoet.schema.generator import build_schema
+
+    validator = Draft7Validator(build_schema())
+    config = {"tasks": {"sw": {"control": control, "switch": [{"cmd": "echo hi"}]}}}
+    assert not list(validator.iter_errors(config))
+
+
 def test_task_def_schema_registers_itself(ctx: SchemaContext) -> None:
     schema = task_def_schema(ctx)
     assert ctx.definitions["task_def"] == schema

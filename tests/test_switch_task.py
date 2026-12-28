@@ -632,11 +632,21 @@ def test_switch_control_task_may_not_declare_args_or_dependencies(
     assert result.stdout == ""
 
 
-def test_switch_task_args_and_dependencies_reach_control_task(temp_pyproject, run_poe):
+@pytest.mark.parametrize(
+    "control_toml",
+    [
+        '"poe_test_echo ${arg}-${VAL}-${E}"',
+        '{ cmd = "poe_test_echo ${arg}-${VAL}-${E}" }',
+    ],
+    ids=["string", "dict"],
+)
+def test_switch_task_args_and_dependencies_reach_control_task(
+    temp_pyproject, run_poe, control_toml
+):
     """
     The switch's own args, deps, uses and uses_env are available to its control task
     """
-    project_path = temp_pyproject("""
+    project_path = temp_pyproject(f"""
         [tool.poe.tasks._dep]
         cmd = "poe_test_echo dep"
 
@@ -649,12 +659,12 @@ def test_switch_task_args_and_dependencies_reach_control_task(temp_pyproject, ru
         [tool.poe.tasks.sw]
         args = ["arg"]
         deps = ["_dep"]
-        uses = { VAL = "_val" }
+        uses = {{ VAL = "_val" }}
         uses_env = "_env"
-        control = "poe_test_echo ${arg}-${VAL}-${E}"
+        control = {control_toml}
         switch = [
-          { case = "a-v-e", cmd = "poe_test_echo matched" },
-          { cmd = "poe_test_echo unmatched" },
+          {{ case = "a-v-e", cmd = "poe_test_echo matched" }},
+          {{ cmd = "poe_test_echo unmatched" }},
         ]
         """)
     result = run_poe("sw", "--arg=a", cwd=project_path)
@@ -663,11 +673,19 @@ def test_switch_task_args_and_dependencies_reach_control_task(temp_pyproject, ru
 
 
 @pytest.mark.parametrize(
-    "case_toml",
-    ["[]", "{ a = 1 }", "[[1, 2]]", "[{ a = 1 }]", "1979-05-27"],
+    ("case_toml", "case_repr"),
+    [
+        ("[]", "[]"),
+        ("{ a = 1 }", "{'a': 1}"),
+        ("[[1, 2]]", "[[1, 2]]"),
+        ("[{ a = 1 }]", "[{'a': 1}]"),
+        ("1979-05-27", "datetime.date(1979, 5, 27)"),
+    ],
     ids=["empty", "table", "nested", "table-item", "date"],
 )
-def test_switch_rejects_invalid_case_value(temp_pyproject, run_poe, case_toml):
+def test_switch_rejects_invalid_case_value(
+    temp_pyproject, run_poe, case_toml, case_repr
+):
     """
     A case must be a string, number or boolean, or a non-empty array of these
     """
@@ -678,9 +696,10 @@ def test_switch_rejects_invalid_case_value(temp_pyproject, run_poe, case_toml):
         """)
     result = run_poe("sw", cwd=project_path)
     assert result.code == 1
-    assert "Error: Invalid task 'sw'\n" in result.capture
     assert (
-        "expected a string, number, boolean, or a non-empty array of these"
+        "Error: Invalid task 'sw'\n"
+        f"     | Invalid case {case_repr}, expected a string, number, boolean, or a "
+        "non-empty array of these\n"
     ) in result.capture
     assert result.stdout == ""
 
@@ -691,6 +710,9 @@ def test_switch_rejects_invalid_case_value(temp_pyproject, run_poe, case_toml):
     ids=["float", "float-in-array", "bool", "int-in-array"],
 )
 def test_switch_scalar_case_values(temp_pyproject, run_poe, control, case_toml):
+    """
+    String, number and boolean cases match the control task's output as strings
+    """
     project_path = temp_pyproject(f"""
         [tool.poe.tasks.sw]
         control.expr = "{control}"
@@ -701,24 +723,38 @@ def test_switch_scalar_case_values(temp_pyproject, run_poe, control, case_toml):
     assert result.stdout == "HIT\n"
 
 
-def test_switch_control_task_verbosity(temp_pyproject, run_poe):
+@pytest.mark.parametrize(
+    ("switch_toml", "control_toml", "expected_capture"),
+    [
+        ("", ", verbosity = -1", "Poe => poe_test_echo A\n"),
+        ("verbosity = -1", ", verbosity = 0", "Poe <= poe_test_echo a\n"),
+        ("verbosity = -1", "", ""),
+    ],
+    ids=["control-quiet", "control-overrides-switch", "control-inherits-switch"],
+)
+def test_switch_control_task_verbosity(
+    temp_pyproject, run_poe, switch_toml, control_toml, expected_capture
+):
     """
-    The control task's own verbosity option applies to it, not the switch's
+    The control task's own verbosity option applies to it, and otherwise it inherits
+    the switch's verbosity
     """
-    project_path = temp_pyproject("""
+    project_path = temp_pyproject(f"""
         [tool.poe.tasks.sw]
-        control = { cmd = "poe_test_echo a", verbosity = -1 }
-        switch = [{ case = "a", cmd = "poe_test_echo A" }]
+        {switch_toml}
+        control = {{ cmd = "poe_test_echo a"{control_toml} }}
+        switch = [{{ case = "a", cmd = "poe_test_echo A" }}]
         """)
     result = run_poe("sw", cwd=project_path)
     assert result.code == 0, result.capture
-    assert result.capture == "Poe => poe_test_echo A\n"
+    assert result.capture == expected_capture
     assert result.stdout == "A\n"
 
 
 @pytest.mark.parametrize(
     ("task", "expected"),
     [("consumer", "X=.\n"), ("env_consumer", "A=.\n")],
+    ids=["uses", "uses_env"],
 )
 def test_switch_default_pass_without_match_has_empty_output(
     temp_pyproject, run_poe, task, expected

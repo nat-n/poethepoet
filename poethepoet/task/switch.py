@@ -35,7 +35,7 @@ class SwitchTask(PoeTask):
         control: str | dict
         """
         A required definition for a task to be executed to determine which case
-        task to run.
+        task to run. It can't declare args, deps, uses, uses_env or capture_stdout.
         """
 
         default: Literal["pass", "fail"] = "fail"
@@ -134,7 +134,7 @@ class SwitchTask(PoeTask):
                 case = case_task_def.pop("case", DEFAULT_CASE)
                 case_values = case if isinstance(case, list) else (case,)
                 if not case_values or not all(
-                    isinstance(value, str | int | float) for value in case_values
+                    isinstance(value, str | bool | int | float) for value in case_values
                 ):
                     raise ConfigValidationError(
                         f"Invalid case {case!r}, expected a string, number, boolean, "

@@ -19,7 +19,7 @@ This can be used to define a task that runs a different subtask depending on whi
 
 In the above example the control task is an :doc:`expression <expr>` that checks the value of ``sys.platform``, and if running on windows it'll execute :toml:`windows_build`, otherwise it'll fall back to the default case (i.e. the switch item with no case option defined) and execute :toml:`posix_build`.
 
-A ``case`` may be a string, number or boolean, or a non-empty array of these, and is compared with the control task's output as a string.
+A ``case`` may be a string, number or boolean, and is converted with Python's ``str()`` before it's compared with the control task's output, so ``case = true`` matches ``True`` but not ``true``.
 
 If the selected case task fails then the switch task fails too, with the same error or exit code.
 
@@ -32,7 +32,7 @@ Available task options
 The following options are also accepted:
 
 **control** : ``str`` | ``dict``
-  A **required** inline definition for a task to be executed to get the value that will determine which case task to run. It can't declare ``args``, ``deps``, ``uses`` or ``uses_env``; declare them on the switch task instead.
+  A **required** inline definition for a task to be executed to get the value that will determine which case task to run. Neither the control task nor the case tasks can declare ``args``, ``deps``, ``uses`` or ``uses_env``; declare them on the switch task instead.
 
 **default** : ``Literal["pass", "fail"]`` :ref:`📖<Don't fail if there's no match>`
   Setting ``default =  "pass"`` will make the task succeed even if no case was matched to the value and there was no default case.
@@ -42,7 +42,7 @@ Multiple values per case
 ------------------------
 
 It is also possible to define multiple values for a single case option by providing a
-array of values like so:
+non-empty array of values like so:
 
 .. code-block:: toml
 
