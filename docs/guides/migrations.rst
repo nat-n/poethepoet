@@ -52,7 +52,7 @@ Also, inline subtasks of a task in a :ref:`task group<Grouping tasks>` now use t
 Task and group executors are checked whichever task runs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-An invalid ``executor`` option on a task or group, such as an unknown type or an option that the executor type doesn't take, is now reported whichever task you run, as it already was for the project's executor. Previously it was only reported when a task that used it ran. An ``executor`` without a ``type`` extends whichever type the task runs with, so it's only reported if no executor type takes its options.
+An invalid ``executor`` option on a task or group, such as an unknown type, an option that the executor type doesn't take, or any option alongside :toml:`type = "auto"`, is now reported whichever task you run, as it already was for the project's executor. Previously it was only reported when a task that used it ran. An ``executor`` without a ``type`` extends whichever type the task runs with, so it's only reported if no executor type takes its options.
 
 
 0.49.0

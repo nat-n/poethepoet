@@ -315,6 +315,12 @@ def test_global_executor_config_rejects_wrong_value_type(temp_pyproject, run_poe
         ),
         pytest.param(
             '"simple"',
+            'executor = { type = "auto", location = "venv" }',
+            "Unexpected keys for executor config: {'location'}",
+            id="auto_with_options",
+        ),
+        pytest.param(
+            '"simple"',
             'executor = { type = "virtualenv", bogus = "x" }',
             "Unrecognized option 'bogus'",
             id="unknown_option",
@@ -373,6 +379,11 @@ def test_task_executor_config_is_validated_when_running_another_task(
         ),
         pytest.param(
             '"nope"', "Unknown executor type: 'nope'", id="unknown_type_string"
+        ),
+        pytest.param(
+            '{ type = "auto", location = "venv" }',
+            "Unexpected keys for executor config: {'location'}",
+            id="auto_with_options",
         ),
         pytest.param(
             '{ type = "virtualenv", bogus = "x" }',
