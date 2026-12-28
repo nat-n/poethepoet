@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 
@@ -229,33 +231,547 @@ def test_expr_default_operator_in_env(temp_pyproject, run_poe):
         expr = "'hello ' + ${GREETING}"
 
         [tool.poe.tasks.show.env]
-        GREETING = "${NAME:-world}"
+        GREETING = "${POE_TEST_NAME:-world}"
         """)
-    # When NAME is unset, the default "world" is used
+    # When POE_TEST_NAME is unset, the default "world" is used
     result = run_poe("show", cwd=project_path)
     assert result.code == 0
     assert result.stdout == "hello world\n"
     assert result.stderr == ""
 
-    # When NAME is set, its value is used instead
-    result = run_poe("show", cwd=project_path, env={"NAME": "alice"})
+    # When POE_TEST_NAME is set, its value is used instead
+    result = run_poe("show", cwd=project_path, env={"POE_TEST_NAME": "alice"})
     assert result.code == 0
     assert result.stdout == "hello alice\n"
     assert result.stderr == ""
 
 
-def test_expr_default_operator_in_content(temp_pyproject, run_poe):
+def test_expr_operator_operands_are_string_values(temp_pyproject, run_poe):
     """
-    ${VAR:-default} directly in expr content (require_braces context).
-    The default must be valid Python when substituted into the expression.
+    An expansion with the :- or :+ operator evaluates to one string value, whichever
+    branch is taken, rather than pasting the operand into the expression as source.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.ops]
+        expr = "(${POE_TEST_X:-fb}, ${POE_TEST_X:+alt}, ${POE_TEST_X:-42})"
+        """)
+    result = run_poe("ops", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.capture == (
+        "Poe => (${POE_TEST_X:-fb}, ${POE_TEST_X:+alt}, ${POE_TEST_X:-42})\n"
+    )
+    assert result.stdout == "('fb', '', '42')\n"
+    assert result.stderr == ""
+
+    result = run_poe("ops", cwd=project_path, env={"POE_TEST_X": ""})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('fb', '', '42')\n"
+    assert result.stderr == ""
+
+    result = run_poe("ops", cwd=project_path, env={"POE_TEST_X": "7"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('7', 'alt', '7')\n"
+    assert result.stderr == ""
+
+
+def test_expr_operator_operand_quoting(temp_pyproject, run_poe):
+    """
+    Quotes in an operator operand are removed as in the env option and cmd tasks,
+    and an escaped quote is kept as a literal character.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.quoted]
+        expr = \"\"\"(
+          ${POE_TEST_X:-'fb'}, ${POE_TEST_X:+'a b'}, ${POE_TEST_X:-"d"}
+        )\"\"\"
+
+        [tool.poe.tasks.escaped]
+        expr = "${POE_TEST_X:-\\\\'fb\\\\'}"
+        """)
+    result = run_poe("quoted", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('fb', '', 'd')\n"
+    assert result.stderr == ""
+
+    result = run_poe("quoted", cwd=project_path, env={"POE_TEST_X": "x"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('x', 'a b', 'x')\n"
+    assert result.stderr == ""
+
+    result = run_poe("escaped", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "'fb'\n"
+    assert result.stderr == ""
+
+
+def test_expr_operator_operand_with_nested_expansion(temp_pyproject, run_poe):
+    """
+    A nested expansion inside an operator operand is part of the operand's string
+    value.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.nested]
+        expr = "(${POE_TEST_A:-pre-${POE_TEST_B}}, ${POE_TEST_A:+${POE_TEST_B}-post})"
+        """)
+    result = run_poe("nested", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('pre-', '')\n"
+    assert result.stderr == ""
+
+    result = run_poe("nested", cwd=project_path, env={"POE_TEST_B": "b"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('pre-b', '')\n"
+    assert result.stderr == ""
+
+    result = run_poe(
+        "nested", cwd=project_path, env={"POE_TEST_A": "", "POE_TEST_B": "b"}
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('pre-b', '')\n"
+    assert result.stderr == ""
+
+    result = run_poe(
+        "nested", cwd=project_path, env={"POE_TEST_A": "a", "POE_TEST_B": "b"}
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('a', 'b-post')\n"
+    assert result.stderr == ""
+
+
+def test_expr_operator_value_converted_explicitly(temp_pyproject, run_poe):
+    """
+    An operator value is a string even when the operand looks like a number, so it
+    must be converted explicitly to be used as one.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.next-port]
+        expr = "int(${POE_TEST_PORT:-8000}) + 1"
+
+        [tool.poe.tasks.greet]
+        expr = "${POE_TEST_NAME:-world}"
+
+        [tool.poe.tasks.unconverted]
+        expr = "${POE_TEST_COUNT:-42} + 1"
+        """)
+    result = run_poe("next-port", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "8001\n"
+
+    result = run_poe("next-port", cwd=project_path, env={"POE_TEST_PORT": "9000"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "9001\n"
+
+    result = run_poe("greet", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "world\n"
+
+    result = run_poe("unconverted", cwd=project_path)
+    assert result.code != 0
+    assert "TypeError" in result.stderr
+
+
+def test_expr_unparsable_operand_is_config_error(temp_pyproject, run_poe):
+    """
+    An operand that can't be parsed, like one with an unmatched quote, is reported
+    as a config error rather than crashing.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.bad]
+        expr = "${POE_TEST_X:-it's}"
+
+        [tool.poe.tasks.other]
+        cmd = "echo hi"
+        """)
+    result = run_poe("other", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'bad'\n"
+        "     | Invalid expression: Unexpected end of input with unmatched single quote"
+    ) in result.capture
+
+
+def test_expr_template_in_string_literal(temp_pyproject, run_poe):
+    """
+    A template inside a string literal is replaced by its value as text, with or
+    without an operator, including in the literal parts and format spec of an
+    f-string.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.literals]
+        expr = \"\"\"(
+          '${POE_TEST_X:-lit}', "<${POE_TEST_X}>", '''${POE_TEST_X}''',
+          f'{${POE_TEST_X:-n}!r}:${POE_TEST_X:-lit}', ${POE_TEST_X}
+        )\"\"\"
+
+        [tool.poe.tasks.format-spec]
+        expr = "f'{3.14159:.${POE_TEST_PRECISION:-2}f}'"
+        """)
+    result = run_poe("literals", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('lit', '<>', '', \"'n':lit\", '')\n"
+    assert result.stderr == ""
+
+    tricky_value = 'it\'s "q" \\ {b}'
+    result = run_poe("literals", cwd=project_path, env={"POE_TEST_X": tricky_value})
+    assert result.code == 0, result.capture + result.stderr
+    expected = (
+        tricky_value,
+        f"<{tricky_value}>",
+        tricky_value,
+        f"{tricky_value!r}:{tricky_value}",
+        tricky_value,
+    )
+    assert result.stdout == f"{expected!r}\n"
+    assert result.stderr == ""
+
+    result = run_poe("format-spec", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "3.14\n"
+
+    result = run_poe("format-spec", cwd=project_path, env={"POE_TEST_PRECISION": "4"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "3.1416\n"
+
+
+def test_expr_template_in_string_literal_is_not_code(temp_pyproject, run_poe):
+    """
+    A value inserted into a string literal stays text, even if it looks like code
+    that would close the literal. An empty value can make up a whole f-string part.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.literals]
+        expr = \"\"\"(
+          '<${POE_TEST_X}>', "<${POE_TEST_X}>", f'<${POE_TEST_X}>', f'${POE_TEST_X}'
+        )\"\"\"
+
+        [tool.poe.tasks.whole-spec]
+        expr = "f'{3:${POE_TEST_X}}'"
+        """)
+    for payload in (
+        "' + str(1 + 1) + '",
+        "\\\\' + str(1 + 1) + \\\\'",
+        '" + str(1 + 1) + "',
+        "{1 + 1}",
+        "}{1 + 1}{",
+        "line\nbreak",
+        "\r\nx",
+    ):
+        result = run_poe("literals", cwd=project_path, env={"POE_TEST_X": payload})
+        assert result.code == 0, result.capture + result.stderr
+        expected = (f"<{payload}>", f"<{payload}>", f"<{payload}>", payload)
+        assert result.stdout == f"{expected!r}\n"
+        assert result.stderr == ""
+
+    result = run_poe("literals", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('<>', '<>', '<>', '')\n"
+
+    result = run_poe("whole-spec", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "3\n"
+
+    # Evaluated as a nested field, {1} would give the format spec 1 and print 3.
+    # Instead it's either rejected, or used as is and so an invalid format spec.
+    result = run_poe("whole-spec", cwd=project_path, env={"POE_TEST_X": "{1}"})
+    assert result.code == 1
+    assert result.stdout == ""
+
+
+def test_expr_template_in_literal_with_marker_like_text(temp_pyproject, run_poe):
+    """
+    Text in the expression that looks like the markers used to find templates in
+    string literals, also once escapes and implicit concatenation are applied, is
+    left as is.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.plain]
+        expr = "('__poe_param_0__', '${POE_TEST_X}')"
+
+        [tool.poe.tasks.concatenated]
+        expr = "'__poe_' 'param_0__' + '${POE_TEST_X}'"
+
+        [tool.poe.tasks.escaped]
+        expr = "'\\\\x5f_poe_param_0__ ${POE_TEST_X}'"
+        """)
+    for task, expected in (
+        ("plain", "('__poe_param_0__', 'x')"),
+        ("concatenated", "__poe_param_0__x"),
+        ("escaped", "__poe_param_0__ x"),
+    ):
+        result = run_poe(task, cwd=project_path, env={"POE_TEST_X": "x"})
+        assert result.code == 0, result.capture + result.stderr
+        assert result.stdout == f"{expected}\n"
+        assert result.stderr == ""
+
+
+def test_expr_error_quotes_content_as_written(temp_pyproject, run_poe):
+    """
+    An error about the expression quotes it as written in the task, rather than with
+    its templates substituted, and so never includes their values.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.walrus]
+        expr = "('${POE_TEST_X}', ${POE_TEST_X}, ${POE_TEST_X:-x}, (y := 1))"
+
+        [tool.poe.tasks.syntax]
+        expr = "'${POE_TEST_X}' + "
+        """)
+    result = run_poe("walrus", cwd=project_path, env={"POE_TEST_X": "s3cret"})
+    assert result.code == 1
+    assert (
+        "Error: Expression should not include named expressions:"
+        " ('${POE_TEST_X}', ${POE_TEST_X}, ${POE_TEST_X:-x}, (y := 1))"
+    ) in result.capture
+    assert "s3cret" not in result.capture + result.stderr
+
+    result = run_poe("syntax", cwd=project_path, env={"POE_TEST_X": "s3cret"})
+    assert result.code == 1
+    assert (
+        "Error: Invalid expr content: '${POE_TEST_X}' +\n"
+        "     | From: SyntaxError('invalid syntax')"
+    ) in result.capture
+
+
+def test_expr_template_in_literal_with_line_break(temp_pyproject, run_poe):
+    """
+    A value with a line break keeps it in a string literal, or is an error where
+    Python can't write the literal on one line.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.bare]
+        expr = "'<${POE_TEST_X}>'"
+
+        [tool.poe.tasks.unicode-prefix]
+        expr = "u'<${POE_TEST_X}>'"
+
+        [tool.poe.tasks.nested-in-fstring]
+        expr = \"\"\"f"{'<${POE_TEST_X}>'.strip()}" \"\"\"
+        """)
+    for task in ("bare", "unicode-prefix"):
+        result = run_poe(task, cwd=project_path, env={"POE_TEST_X": "a\nb"})
+        assert result.code == 0, result.capture + result.stderr
+        assert result.stdout.splitlines() == ["<a", "b>"]
+        assert result.stderr == ""
+
+    result = run_poe("nested-in-fstring", cwd=project_path, env={"POE_TEST_X": "a\nb"})
+    if sys.version_info >= (3, 12):
+        assert result.code == 0, result.capture + result.stderr
+        assert result.stdout.splitlines() == ["<a", "b>"]
+    else:
+        # A string inside an f-string can't have an escape before Python 3.12
+        assert result.code == 1
+        assert (
+            "Error: Couldn't insert a template value into a string literal in expr"
+        ) in result.capture
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX env var encoding")
+def test_expr_template_in_literal_with_undecodable_value(temp_pyproject, run_poe):
+    """
+    A value from env var bytes that aren't valid UTF-8 can be inserted into a string
+    literal, and fails cleanly where it can't be.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.plain]
+        expr = "ascii('<${POE_TEST_X}>')"
+
+        [tool.poe.tasks.whole-spec]
+        expr = "f'{3:${POE_TEST_X}}'"
+        """)
+    result = run_poe("plain", cwd=project_path, env={"POE_TEST_X": "\udcff"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "'<\\udcff>'\n"
+
+    result = run_poe("whole-spec", cwd=project_path, env={"POE_TEST_X": "\udcff"})
+    assert result.code == 1
+    assert result.stdout == ""
+    assert "UnicodeEncodeError" not in result.capture
+
+
+def test_expr_template_in_literal_edge_cases(temp_pyproject, run_poe):
+    """
+    Content where a template in a string literal can't be handled fails cleanly,
+    and text next to a template can't be mistaken for a template.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.comment]
+        expr = \"\"\"('${POE_TEST_X}'  # a comment
+        )\"\"\"
+
+        [tool.poe.tasks.keyword]
+        expr = "dict(${POE_TEST_X}=1, y='\\\\\\\\x5f_poe_param_0__')"
+
+        [tool.poe.tasks.adjacent]
+        expr = "'${POE_TEST_X}poe_param_1__' + ${POE_TEST_Y}"
+        """)
+    env = {"POE_TEST_X": "x", "POE_TEST_Y": "y"}
+    # Line breaks are stripped from the expression, so the comment swallows the rest
+    result = run_poe("comment", cwd=project_path, env=env)
+    assert result.code == 1
+    assert (
+        "Error: Couldn't insert a template value into a string literal in expr"
+    ) in result.capture
+
+    result = run_poe("keyword", cwd=project_path, env=env)
+    assert result.code == 1
+    assert "Error: Invalid expr content: dict(${POE_TEST_X}=1" in result.capture
+
+    result = run_poe("adjacent", cwd=project_path, env=env)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "xpoe_param_1__y\n"
+    assert result.stderr == ""
+
+
+def test_expr_template_in_debug_fstring(temp_pyproject, run_poe):
+    """
+    A template in the expression of a debug f-string like f"{${X}=}" is a value in
+    code, even though Python copies the expression into the label as a literal. A
+    template in a literal there is still inserted as text.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.direct]
+        expr = 'f"{${POE_TEST_X}=}"'
+
+        [tool.poe.tasks.call]
+        expr = 'f"{len(${POE_TEST_X})=}"'
+
+        [tool.poe.tasks.conversion]
+        expr = 'f"{${POE_TEST_X}=!s}"'
+
+        [tool.poe.tasks.literal]
+        expr = \"\"\"f"{'${POE_TEST_X}'=}" \"\"\"
+        """)
+    env = {"POE_TEST_X": "abc"}
+    for task, expected_end in (
+        ("direct", "='abc'\n"),
+        ("call", ")=3\n"),
+        ("conversion", "=abc\n"),
+    ):
+        result = run_poe(task, cwd=project_path, env=env)
+        assert result.code == 0, result.capture + result.stderr
+        assert result.stdout.endswith(expected_end)
+        assert result.stderr == ""
+
+    result = run_poe("literal", cwd=project_path, env=env)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "'abc'='abc'\n"
+
+
+def test_expr_template_as_identifier_in_debug_fstring(temp_pyproject, run_poe):
+    """
+    A template used as part of an identifier in a debug f-string, e.g. as a keyword
+    or attribute name, is treated as code like elsewhere, so no internal marker gets
+    into the output or an error message.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.keyword]
+        expr = "f'{dict(${POE_TEST_X}=1)=}'"
+
+        [tool.poe.tasks.attribute]
+        expr = "f'{str.${POE_TEST_X}=}'"
+        """)
+    env = {"POE_TEST_X": "upper"}
+    result = run_poe("keyword", cwd=project_path, env=env)
+    assert result.code == 1
+    assert "Error: Invalid expr content: f'{dict(${POE_TEST_X}=1)=}'" in result.capture
+
+    result = run_poe("attribute", cwd=project_path, env=env)
+    assert result.code == 1
+    assert "__poe_param" not in result.capture + result.stdout + result.stderr
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="t-strings need Python 3.14")
+def test_expr_template_in_tstring(temp_pyproject, run_poe):
+    """
+    A template in a t-string is inserted as text in its literal parts and in
+    literals inside its interpolations, which also report the inserted value in
+    their expression text.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.tstring]
+        expr = \"\"\"(
+          t"${POE_TEST_X}".strings, t"{1}${POE_TEST_X}".strings,
+          t"{'${POE_TEST_X}'}".interpolations[0].value,
+          t"{len('${POE_TEST_X}')}".interpolations[0].value,
+          t"{'${POE_TEST_X}'}".interpolations[0].expression,
+        )\"\"\"
+        """)
+    result = run_poe("tstring", cwd=project_path, env={"POE_TEST_X": "abc"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "(('abc',), ('', 'abc'), 'abc', 3, \"'abc'\")\n"
+    assert result.stderr == ""
+
+    result = run_poe("tstring", cwd=project_path, env={"POE_TEST_X": ""})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "(('',), ('', ''), '', 0, \"''\")\n"
+    assert result.stderr == ""
+
+
+def test_expr_template_in_raw_or_bytes_literal(temp_pyproject, run_poe):
+    """
+    A template in a raw string gets the value as is, and in a bytes literal gets
+    the value encoded as UTF-8.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.literals]
+        expr = "ascii((r'<${POE_TEST_X}>', b'\\\\xff<${POE_TEST_X}>'))"
+        """)
+    result = run_poe("literals", cwd=project_path, env={"POE_TEST_X": "a\\b'é"})
+    assert result.code == 0, result.capture + result.stderr
+    # Printed with ascii() as Windows may not print non-ASCII characters
+    expected = ("<a\\b'é>", b"\xff" + "<a\\b'é>".encode())
+    assert result.stdout == f"{expected!a}\n"
+    assert result.stderr == ""
+
+
+def test_expr_arg_named_like_env_class(temp_pyproject, run_poe):
+    """
+    An arg named __env is available by its bare name, and doesn't hide the values
+    of templates.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.shadow]
+        expr = "(__env, ${POE_TEST_X}, ${POE_TEST_X:-fb})"
+        args = ["__env"]
+        """)
+    result = run_poe(
+        "shadow", "--env", "arg", cwd=project_path, env={"POE_TEST_X": "x"}
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('arg', 'x', 'x')\n"
+    assert result.stderr == ""
+
+
+def test_expr_env_class_avoids_import_names(temp_pyproject, run_poe):
+    """
+    The env values class doesn't take the name of an import either.
     """
     project_path = temp_pyproject("""
         [tool.poe.tasks.show]
-        expr = "'count: ' + str(${COUNT:-42})"
+        expr = "(__env, __env_.pi, ${POE_TEST_X})"
+        args = ["__env"]
+        imports = ["math as __env_"]
         """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "count: 42\n"
+    result = run_poe("show", "--env", "arg", cwd=project_path, env={"POE_TEST_X": "x"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('arg', 3.141592653589793, 'x')\n"
+    assert result.stderr == ""
+
+
+def test_expr_operator_values_dont_collide_with_vars(temp_pyproject, run_poe):
+    """
+    The values of operator expansions don't clash with variables referenced
+    directly, even ones named like the generated attributes.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.collide]
+        expr = "(${_0}, ${POE_TEST_X:-fb}, ${_1}, ${POE_TEST_X:+alt}, ${_0})"
+        """)
+    result = run_poe(
+        "collide", cwd=project_path, env={"_0": "zero", "_1": "one", "POE_TEST_X": ""}
+    )
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('zero', 'fb', 'one', '', 'zero')\n"
     assert result.stderr == ""
 
 
@@ -354,7 +870,7 @@ def test_expr_operator_depends_on_value_of_set_var(temp_pyproject, run_poe):
         """)
     result = run_poe("ops", cwd=project_path, env={"POE_TEST_EMPTY": ""})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "(1, '')\n"
+    assert result.stdout == "('1', '')\n"
     assert result.stderr == ""
 
 
@@ -365,7 +881,7 @@ def test_expr_lazy_env_var(run_poe):
     """
     result = run_poe("git-dir", project="expr")
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "(True, True)\n"
+    assert result.stdout == "(True, 'True', True)\n"
     assert result.stderr == ""
 
 
@@ -379,29 +895,29 @@ def test_expr_alternate_operator_unset_var(temp_pyproject, run_poe):
         expr = "(${POE_TEST_UNSET:-1}, ${POE_TEST_UNSET:+2})"
 
         [tool.poe.tasks.fallback]
-        expr = "${POE_TEST_UNSET:+True} or False"
+        expr = "(${POE_TEST_UNSET:+True} or False,)"
 
         [tool.poe.tasks.pair]
         expr = "(${POE_TEST_UNSET:+1}, ${POE_TEST_SET:+2})"
         """)
     result = run_poe("ops", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "(1, '')\n"
+    assert result.stdout == "('1', '')\n"
     assert result.stderr == ""
 
     result = run_poe("fallback", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "False\n"
+    assert result.stdout == "(False,)\n"
     assert result.stderr == ""
 
     result = run_poe("fallback", cwd=project_path, env={"POE_TEST_UNSET": "1"})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "True\n"
+    assert result.stdout == "('True',)\n"
     assert result.stderr == ""
 
     result = run_poe("pair", cwd=project_path, env={"POE_TEST_SET": "x"})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "('', 2)\n"
+    assert result.stdout == "('', '2')\n"
     assert result.stderr == ""
 
 
@@ -418,7 +934,7 @@ def test_expr_nested_param_expansion_unset_var(temp_pyproject, run_poe):
         expr = "${POE_TEST_OUTER:+${POE_TEST_INNER}} == ''"
 
         [tool.poe.tasks.value-nested]
-        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER}}"
+        expr = "(${POE_TEST_OUTER:-${POE_TEST_INNER}},)"
         """)
     result = run_poe("default-nested", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
@@ -432,7 +948,7 @@ def test_expr_nested_param_expansion_unset_var(temp_pyproject, run_poe):
 
     result = run_poe("value-nested", cwd=project_path, env={"POE_TEST_INNER": "val"})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "val\n"
+    assert result.stdout == "('val',)\n"
     assert result.stderr == ""
 
 
