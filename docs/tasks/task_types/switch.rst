@@ -79,7 +79,7 @@ Using an :doc:`expr <expr>` task makes it convenient to run a different task dep
 
     [[tool.poe.tasks.check_number.switch]]
     case = "0"
-    expr = "f'{${BEST_NUMBER}} is even')"
+    expr = "f'{${BEST_NUMBER}} is even'"
 
     [[tool.poe.tasks.check_number.switch]]
     case = "1"
