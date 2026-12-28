@@ -488,12 +488,13 @@ def test_expr_template_in_raw_or_bytes_literal(temp_pyproject, run_poe):
     """
     project_path = temp_pyproject("""
         [tool.poe.tasks.literals]
-        expr = "(r'<${POE_TEST_X}>', b'<${POE_TEST_X}>')"
+        expr = "ascii((r'<${POE_TEST_X}>', b'<${POE_TEST_X}>'))"
         """)
     result = run_poe("literals", cwd=project_path, env={"POE_TEST_X": "a\\b'é"})
     assert result.code == 0, result.capture + result.stderr
+    # Printed with ascii() as Windows may not print non-ASCII characters
     expected = ("<a\\b'é>", "<a\\b'é>".encode())
-    assert result.stdout == f"{expected!r}\n"
+    assert result.stdout == f"{expected!a}\n"
     assert result.stderr == ""
 
 
