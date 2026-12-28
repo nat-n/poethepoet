@@ -260,11 +260,11 @@ class ExprTask(PoeTask):
         while marker_prefix in content or marker_prefix in literal_text:
             marker_prefix += "_"
         markers = [f"{marker_prefix}{index}__" for index in range(len(params))]
-        # A template is in a literal if its marker is in a literal and isn't also a
-        # name, as a debug f-string like f"{${X}=}" copies its expression into one
+        # A template is in a literal if its marker is in a literal and not also in an
+        # identifier, as a debug f-string like f"{${X}=}" copies its code into one
         marker_source = render(markers)
         literal_markers = "\0".join(_iter_literal_values(marker_source))
-        code_markers = _get_names(marker_source)
+        code_markers = _get_identifiers(marker_source)
 
         # Generated names must not collide with variables referenced directly
         plain_names = {node.param_name for node in params if not node.operation}
@@ -322,18 +322,33 @@ def _iter_literal_values(source: str) -> Iterator[str]:
                 yield node.value.decode("utf-8", "surrogateescape")
 
 
-def _get_names(source: str) -> set[str]:
+def _get_identifiers(source: str) -> str:
     """
-    Return the names used in the given source, or none if it isn't a valid
-    expression.
+    Return the identifiers in the given source, i.e. names and names of attributes,
+    keyword arguments and parameters, separated by NUL, or nothing if the source
+    isn't a valid expression.
     """
     import ast
 
     try:
         tree = ast.parse(source, mode="eval")
     except (SyntaxError, RecursionError, MemoryError):
-        return set()
-    return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        return ""
+    return "\0".join(
+        identifier
+        for node in ast.walk(tree)
+        if (
+            identifier := (
+                node.id
+                if isinstance(node, ast.Name)
+                else node.attr
+                if isinstance(node, ast.Attribute)
+                else node.arg
+                if isinstance(node, ast.keyword | ast.arg)
+                else None
+            )
+        )
+    )
 
 
 def _insert_literal_values(

@@ -647,6 +647,29 @@ def test_expr_template_in_debug_fstring(temp_pyproject, run_poe):
     assert result.stdout == "'abc'='abc'\n"
 
 
+def test_expr_template_as_identifier_in_debug_fstring(temp_pyproject, run_poe):
+    """
+    A template used as part of an identifier in a debug f-string, e.g. as a keyword
+    or attribute name, is treated as code like elsewhere, so no internal marker gets
+    into the output or an error message.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.keyword]
+        expr = "f'{dict(${POE_TEST_X}=1)=}'"
+
+        [tool.poe.tasks.attribute]
+        expr = "f'{str.${POE_TEST_X}=}'"
+        """)
+    env = {"POE_TEST_X": "upper"}
+    result = run_poe("keyword", cwd=project_path, env=env)
+    assert result.code == 1
+    assert "Error: Invalid expr content: f'{dict(${POE_TEST_X}=1)=}'" in result.capture
+
+    result = run_poe("attribute", cwd=project_path, env=env)
+    assert result.code == 1
+    assert "__poe_param" not in result.capture + result.stdout + result.stderr
+
+
 @pytest.mark.skipif(sys.version_info < (3, 14), reason="t-strings need Python 3.14")
 def test_expr_template_in_tstring(temp_pyproject, run_poe):
     """
