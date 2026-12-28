@@ -9,6 +9,7 @@ from ..options.annotations import Metadata
 from .base import PoeTask
 
 if TYPE_CHECKING:
+    import ast
     from collections.abc import Iterable, Iterator, Mapping, Sequence
 
     from ..config import PoeConfig
@@ -186,8 +187,9 @@ class ExprTask(PoeTask):
 
         from ..helpers.python import resolve_expression
 
-        expression, accessed_vars = self._substitute_env_vars(
-            self.spec.content.strip(), env, env_class
+        content = self.spec.content.strip()
+        expression, accessed_vars, literal_values = self._substitute_env_vars(
+            content, env, env_class
         )
 
         expression = resolve_expression(
@@ -195,6 +197,11 @@ class ExprTask(PoeTask):
             arguments=set(args or ()),
             allowed_vars={"sys", env_class, *imports, *_get_import_names(imports)},
         )
+        # Values are inserted into string literals only once the expression is
+        # validated, so that error messages don't include them
+        if literal_values:
+            expression = _insert_literal_values(expression, content, literal_values)
+
         # Strip out any new lines because they can be problematic on windows
         expression = re.sub(r"((\r\n|\r|\n) | (\r\n|\r|\n))", " ", expression)
         expression = re.sub(r"(\r\n|\r|\n)", " ", expression)
@@ -204,7 +211,7 @@ class ExprTask(PoeTask):
     @classmethod
     def _substitute_env_vars(
         cls, content: str, env: Mapping[str, str], env_class: str = "__env"
-    ) -> tuple[str, dict[str, str]]:
+    ) -> tuple[str, dict[str, str], dict[str, str]]:
         """
         Substitute ${template} references to env vars with a reference to a python class
         attribute like __env.var, and collect the accessed env vars so we can construct
@@ -212,7 +219,8 @@ class ExprTask(PoeTask):
 
         An expansion with an operator like ${VAR:-default} is resolved to a single
         string value, which is registered under a generated attribute name. An
-        expansion inside a string literal is replaced by its value as text.
+        expansion inside a string literal is replaced by a unique marker instead, and
+        returned with its value to be inserted later.
         """
 
         from ..helpers.parse import parse_template
@@ -231,15 +239,16 @@ class ExprTask(PoeTask):
             )
 
         if not params:
-            return render(()), {}
+            return render(()), {}, {}
 
-        values = [node.expand(env) for node in params]
+        # The marker prefix must not occur in the content or in its literals' values,
+        # which can differ from the content due to escapes or implicit concatenation
+        literal_text = "\0".join(_iter_literal_values(render(["None"] * len(params))))
         marker_prefix = "__poe_param_"
-        while marker_prefix in content:
+        while marker_prefix in content or marker_prefix in literal_text:
             marker_prefix += "_"
         markers = [f"{marker_prefix}{index}__" for index in range(len(params))]
-        marker_source = render(markers)
-        literal_params = _find_params_in_literals(marker_source, marker_prefix)
+        literal_markers = "\0".join(_iter_literal_values(render(markers)))
 
         # Generated names must not collide with variables referenced directly
         plain_names = {node.param_name for node in params if not node.operation}
@@ -248,25 +257,20 @@ class ExprTask(PoeTask):
         )
 
         accessed_vars: dict[str, str] = {}
-        code_refs: list[str] = []
-        for index, (node, value) in enumerate(zip(params, values, strict=True)):
-            if index in literal_params:
-                code_refs.append(markers[index])
+        literal_values: dict[str, str] = {}
+        replacements: list[str] = []
+        for node, marker in zip(params, markers, strict=True):
+            value = node.expand(env)
+            if marker in literal_markers:
+                literal_values[marker] = value
+                replacements.append(marker)
                 continue
             attr_name = next(generated_names) if node.operation else node.param_name
             # An unset variable is still a string value, rather than nothing
             accessed_vars.setdefault(attr_name, value)
-            code_refs.append(f"{env_class}.{attr_name}")
+            replacements.append(f"{env_class}.{attr_name}")
 
-        if not literal_params:
-            return render(code_refs), accessed_vars
-
-        # Values inserted into string literals are added to the syntax tree as data,
-        # and the source is generated from it, so they can't be read as code
-        return (
-            _insert_literal_values(render(code_refs), content, marker_prefix, values),
-            accessed_vars,
-        )
+        return render(replacements), accessed_vars, literal_values
 
 
 def _get_import_names(imports: Iterable[str]) -> Iterator[str]:
@@ -282,57 +286,75 @@ def _get_import_names(imports: Iterable[str]) -> Iterator[str]:
                 yield module_name.split(".")[0]
 
 
-def _find_params_in_literals(marker_source: str, marker_prefix: str) -> set[int]:
+def _iter_literal_values(source: str) -> Iterator[str]:
     """
-    Return the index of each param whose marker is inside a string literal in the
-    given source, or none if the source isn't valid Python.
+    Yield the value of each string or bytes literal in the given source, or nothing
+    if the source isn't a valid expression.
     """
     import ast
 
     try:
-        tree = ast.parse(marker_source)
+        tree = ast.parse(source, mode="eval")
     except SyntaxError:
         # Reported when the expression is resolved
-        return set()
-
-    marker_pattern = _marker_pattern(marker_prefix)
-    return {
-        int(match[1])
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str | bytes)
-        for match in marker_pattern.finditer(
-            node.value.decode("utf-8", "replace")
-            if isinstance(node.value, bytes)
-            else node.value
-        )
-    }
+        return
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                yield node.value
+            elif isinstance(node.value, bytes):
+                yield node.value.decode("utf-8", "surrogateescape")
 
 
 def _insert_literal_values(
-    source: str, content: str, marker_prefix: str, values: Sequence[str]
+    source: str, content: str, literal_values: Mapping[str, str]
 ) -> str:
     """
-    Replace the markers in string literals of the given source with their values,
-    by editing its syntax tree and generating the source again.
+    Replace the markers in string literals of the given source with their values, by
+    editing its syntax tree as data and generating the source again, so that no value
+    can be read as code.
     """
     import ast
 
-    marker_pattern = _marker_pattern(marker_prefix)
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Constant):
-            continue
-        if isinstance(node.value, str):
-            node.value = marker_pattern.sub(
-                lambda match: values[int(match[1])], node.value
-            )
-        elif isinstance(node.value, bytes):
-            node.value = marker_pattern.sub(
-                lambda match: values[int(match[1])],
-                node.value.decode("utf-8", "surrogateescape"),
-            ).encode("utf-8", "surrogateescape")
+    marker_pattern = re.compile("|".join(map(re.escape, literal_values)))
 
-    # Python keeps no empty literal parts in an f-string
+    def insert_values(text: str) -> str:
+        return marker_pattern.sub(lambda match: literal_values[match[0]], text)
+
+    error = ExpressionParseError(
+        f"Couldn't insert a template value into a string literal in expr: {content}"
+    )
+    tree = ast.parse(source, mode="eval")
+    try:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant):
+                if isinstance(node.value, str):
+                    node.value = insert_values(node.value)
+                elif isinstance(node.value, bytes):
+                    node.value = insert_values(
+                        node.value.decode("utf-8", "surrogateescape")
+                    ).encode("utf-8", "surrogateescape")
+        expression = ast.unparse(tree)
+        # The generated source must have exactly the syntax tree that was edited, and
+        # be on one line so that no line breaks in literals are stripped later
+        matches_tree = _normalized_dump(
+            ast.parse(expression, mode="eval")
+        ) == _normalized_dump(tree)
+    except (SyntaxError, ValueError, UnicodeError):
+        raise error from None
+    if not matches_tree or "\n" in expression or "\r" in expression:
+        raise error
+    return expression
+
+
+def _normalized_dump(tree: ast.AST) -> str:
+    """
+    Dump the syntax tree without details that don't change what the expression
+    means: empty literal parts of f-strings, which aren't kept by every Python
+    version, and the u prefix of a string.
+    """
+    import ast
+
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
             node.values = [
@@ -340,54 +362,6 @@ def _insert_literal_values(
                 for part in node.values
                 if not (isinstance(part, ast.Constant) and part.value == "")
             ]
-
-    expression = _escape_multiline_literals(ast.unparse(tree))
-    # The generated source must have exactly the syntax tree that was edited
-    try:
-        matches_tree = ast.dump(ast.parse(expression)) == ast.dump(tree)
-    except SyntaxError:
-        matches_tree = False
-    if not matches_tree:
-        raise ExpressionParseError(
-            f"Couldn't insert a template value into a string literal in expr: {content}"
-        )
-    return expression
-
-
-def _escape_multiline_literals(source: str) -> str:
-    """
-    Rewrite any plain string or bytes literal that spans lines, as ast.unparse writes
-    one with a line break in it, so that the source has no line breaks to be
-    stripped later. An f-string with a line break in it is written with an escape.
-    """
-    import ast
-    import io
-    import tokenize
-
-    if "\n" not in source and "\r" not in source:
-        return source
-
-    line_offsets = [0]
-    for line in source.splitlines(keepends=True):
-        line_offsets.append(line_offsets[-1] + len(line))
-
-    def offset(position: tuple[int, int]) -> int:
-        return line_offsets[position[0] - 1] + position[1]
-
-    segments: list[str] = []
-    cursor = 0
-    for token in tokenize.generate_tokens(io.StringIO(source).readline):
-        if token.type == tokenize.STRING and (
-            "\n" in token.string or "\r" in token.string
-        ):
-            start, end = offset(token.start), offset(token.end)
-            segments.extend(
-                (source[cursor:start], repr(ast.literal_eval(token.string)))
-            )
-            cursor = end
-    segments.append(source[cursor:])
-    return "".join(segments)
-
-
-def _marker_pattern(marker_prefix: str) -> re.Pattern[str]:
-    return re.compile(re.escape(marker_prefix) + r"(\d+)__")
+        elif isinstance(node, ast.Constant):
+            node.kind = None
+    return ast.dump(tree)
