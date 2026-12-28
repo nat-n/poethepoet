@@ -245,9 +245,15 @@ class ExprTask(PoeTask):
         if not params:
             return render(()), {}, {}
 
-        # The marker prefix must not occur in the content or in its literals' values,
-        # which can differ from the content due to escapes or implicit concatenation
-        literal_text = "\0".join(_iter_literal_values(render(["None"] * len(params))))
+        # The marker prefix must not occur in the content, or in its literals' values,
+        # which escapes, implicit concatenation or text next to a template could make
+        # differ from the content. These are found with other markers of the same
+        # form, so that the content parses the same way.
+        literal_text = "\0".join(
+            _iter_literal_values(
+                render([f"__poe_other_{index}__" for index in range(len(params))])
+            )
+        )
         marker_prefix = "__poe_param_"
         while marker_prefix in content or marker_prefix in literal_text:
             marker_prefix += "_"
@@ -299,8 +305,8 @@ def _iter_literal_values(source: str) -> Iterator[str]:
 
     try:
         tree = ast.parse(source, mode="eval")
-    except SyntaxError:
-        # Reported when the expression is resolved
+    except (SyntaxError, RecursionError, MemoryError):
+        # Reported, if at all, when the expression is resolved
         return
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant):
@@ -328,8 +334,8 @@ def _insert_literal_values(
     error = ExpressionParseError(
         f"Couldn't insert a template value into a string literal in expr: {content}"
     )
-    tree = ast.parse(source, mode="eval")
     try:
+        tree = ast.parse(source, mode="eval")
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant):
                 if isinstance(node.value, str):
@@ -345,7 +351,7 @@ def _insert_literal_values(
         _normalize_tree(tree)
         _normalize_tree(generated_tree)
         matches_tree = ast.dump(generated_tree) == ast.dump(tree)
-    except (SyntaxError, ValueError, UnicodeError):
+    except (SyntaxError, ValueError, UnicodeError, RecursionError, MemoryError):
         raise error from None
     if not matches_tree or "\n" in expression or "\r" in expression:
         raise error

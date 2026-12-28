@@ -578,6 +578,40 @@ def test_expr_template_in_literal_with_undecodable_value(temp_pyproject, run_poe
     assert "UnicodeEncodeError" not in result.capture
 
 
+def test_expr_template_in_literal_edge_cases(temp_pyproject, run_poe):
+    """
+    Content where a template in a string literal can't be handled fails cleanly,
+    and text next to a template can't be mistaken for a template.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.comment]
+        expr = \"\"\"('${POE_TEST_X}'  # a comment
+        )\"\"\"
+
+        [tool.poe.tasks.keyword]
+        expr = "dict(${POE_TEST_X}=1, y='\\\\\\\\x5f_poe_param_0__')"
+
+        [tool.poe.tasks.adjacent]
+        expr = "'${POE_TEST_X}poe_param_1__' + ${POE_TEST_Y}"
+        """)
+    env = {"POE_TEST_X": "x", "POE_TEST_Y": "y"}
+    # Line breaks are stripped from the expression, so the comment swallows the rest
+    result = run_poe("comment", cwd=project_path, env=env)
+    assert result.code == 1
+    assert (
+        "Error: Couldn't insert a template value into a string literal in expr"
+    ) in result.capture
+
+    result = run_poe("keyword", cwd=project_path, env=env)
+    assert result.code == 1
+    assert "Error: Invalid expr content: dict(${POE_TEST_X}=1" in result.capture
+
+    result = run_poe("adjacent", cwd=project_path, env=env)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "xpoe_param_1__y\n"
+    assert result.stderr == ""
+
+
 def test_expr_template_in_raw_or_bytes_literal(temp_pyproject, run_poe):
     """
     A template in a raw string gets the value as is, and in a bytes literal gets
