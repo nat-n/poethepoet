@@ -13,8 +13,6 @@ obsolete entries surface as XPASS failures.
 Spec §7 — Cross-cutting runtime rules that JSON Schema cannot express:
   - deps references to real task names
   - args cross-argument constraints
-  - task and group executor options without a `type` must suit the type
-    they inherit
 
 Runtime lazy validation (not a spec §7 issue, but a structural reality):
   The runtime's ConfigOptions.parse() stores the `tasks` dict as-is and

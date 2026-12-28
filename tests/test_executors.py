@@ -309,6 +309,12 @@ def test_global_executor_config_rejects_wrong_value_type(temp_pyproject, run_poe
         ),
         pytest.param(
             '"simple"',
+            'executor = "nope"',
+            "Unknown executor type: 'nope'",
+            id="unknown_type_string",
+        ),
+        pytest.param(
+            '"simple"',
             'executor = { type = "virtualenv", bogus = "x" }',
             "Unrecognized option 'bogus'",
             id="unknown_option",
@@ -321,15 +327,15 @@ def test_global_executor_config_rejects_wrong_value_type(temp_pyproject, run_poe
         ),
         pytest.param(
             '"simple"',
-            'executor = { location = "venv" }',
-            "Unrecognized option 'location'",
-            id="option_for_inherited_type",
+            'executor = { bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="untyped_unknown_option",
         ),
         pytest.param(
             '"auto"',
-            'executor = { bogus = "x" }',
-            "Unrecognized option 'bogus'",
-            id="option_for_no_auto_type",
+            'executor = { isolated = "yes" }',
+            "Option 'isolated' must have a value of type: bool",
+            id="untyped_wrong_value_type",
         ),
     ],
 )
@@ -366,14 +372,17 @@ def test_task_executor_config_is_validated_when_running_another_task(
             '{ type = "nope" }', "Unknown executor type: 'nope'", id="unknown_type"
         ),
         pytest.param(
+            '"nope"', "Unknown executor type: 'nope'", id="unknown_type_string"
+        ),
+        pytest.param(
             '{ type = "virtualenv", bogus = "x" }',
             "Unrecognized option 'bogus'",
             id="unknown_option",
         ),
         pytest.param(
-            '{ location = "venv" }',
-            "Unrecognized option 'location'",
-            id="option_for_inherited_type",
+            '{ bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="untyped_unknown_option",
         ),
     ],
 )
@@ -404,57 +413,36 @@ def test_group_executor_config_is_validated_when_running_another_task(
     assert result.stdout == ""
 
 
-def test_task_executor_config_inheriting_group_type_is_validated(
-    temp_pyproject, run_poe
+@pytest.mark.parametrize("project_executor", ["auto", "simple"])
+def test_valid_task_and_group_executor_configs_are_accepted(
+    temp_pyproject, run_poe, project_executor
 ):
     """
-    A task's executor config without a type is checked against its group's type
+    Executor configs that some executor type accepts don't stop another task from
+    running, since a config without a type extends whichever type the task resolves
+    to when it runs
     """
-    project_path = temp_pyproject("""
+    project_path = temp_pyproject(f"""
         [tool.poe]
-        executor = { type = "virtualenv", location = "no_such_venv" }
-
-        [tool.poe.groups.grp]
-        executor = "simple"
-
-        [tool.poe.groups.grp.tasks]
-        ok = "poe_test_echo ok"
-        bad = { cmd = "poe_test_echo bad", executor = { location = "venv" } }
-        """)
-    result = run_poe("ok", cwd=project_path)
-    assert result.code == 1
-    assert (
-        "Error: Invalid task 'bad'\n"
-        "     | Invalid option 'executor': Unrecognized option 'location'"
-    ) in result.capture
-
-
-def test_valid_task_and_group_executor_configs_are_accepted(temp_pyproject, run_poe):
-    """
-    Executor configs that are valid for the type they set or inherit don't stop
-    another task from running
-    """
-    project_path = temp_pyproject("""
-        [tool.poe]
-        executor = "auto"
+        executor = "{project_executor}"
 
         [tool.poe.tasks]
-        ok = { cmd = "poe_test_echo ok", executor = "simple" }
-        auto_venv = { cmd = "poe_test_echo x", executor = { location = "venv" } }
-        auto_uv = { cmd = "poe_test_echo x", executor = { isolated = true } }
-        uv = { cmd = "poe_test_echo x", executor = { type = "uv", isolated = true } }
+        ok = {{ cmd = "poe_test_echo ok", executor = "simple" }}
+        untyped_venv = {{ cmd = "poe_test_echo x", executor = {{ location = "venv" }} }}
+        untyped_uv = {{ cmd = "poe_test_echo x", executor = {{ isolated = true }} }}
+        uv = {{ cmd = "poe_test_echo x", executor = {{ type = "uv", python = "3" }} }}
 
         [tool.poe.groups.venvs]
-        executor = { type = "virtualenv", location = "no_such_venv" }
+        executor = {{ type = "virtualenv", location = "no_such_venv" }}
 
         [tool.poe.groups.venvs.tasks]
-        in_group = { cmd = "poe_test_echo x", executor = { location = "venv" } }
+        in_group = {{ cmd = "poe_test_echo x", executor = {{ location = "venv" }} }}
 
-        [tool.poe.groups.partial]
-        executor = { location = "venv" }
+        [tool.poe.groups.untyped]
+        executor = {{ location = "venv" }}
 
-        [tool.poe.groups.partial.tasks]
-        partial = "poe_test_echo x"
+        [tool.poe.groups.untyped.tasks]
+        untyped_group = {{ cmd = "poe_test_echo x", executor = "virtualenv" }}
         """)
     result = run_poe("ok", cwd=project_path)
     assert result.code == 0, result.capture

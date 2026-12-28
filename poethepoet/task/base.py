@@ -492,16 +492,11 @@ class PoeTask(metaclass=MetaPoeTask):
                 for _ in ArgSpec.parse(self.options.args):
                     pass
 
+            # Composite tasks don't have this option, so give a default
             if (executor := self.options.get("executor", None)) is not None:
-                group_executor = self.group.executor if self.group else None
-                inherited_type = (group_executor or {}).get("type") or (
-                    config.executor["type"]
-                )
                 from ..executor import PoeExecutor
 
-                PoeExecutor.validate_partial_config(
-                    executor, inherited_type, option="executor"
-                )
+                PoeExecutor.validate_partial_config(executor, option="executor")
 
         def _task_validations(self, config: PoeConfig, task_specs: TaskSpecFactory):
             """

@@ -205,25 +205,31 @@ def test_group_executor_string_in_included_file(run_poe, temp_pyproject):
 
 
 @pytest.mark.parametrize(
-    "task_def",
+    ("task_def", "output_prefix"),
     [
-        pytest.param("[{ cmd = $CMD }]", id="sequence_item"),
-        pytest.param("{ parallel = [{ cmd = $CMD }] }", id="parallel_item"),
-        pytest.param("[{ sequence = [{ cmd = $CMD }] }]", id="nested_sequence"),
-        pytest.param("[[{ cmd = $CMD }]]", id="nested_parallel"),
+        pytest.param("[{ cmd = $CMD }]", "", id="sequence_item"),
+        pytest.param(
+            "{ parallel = [{ cmd = $CMD }] }", "composite[0] | ", id="parallel_item"
+        ),
+        pytest.param("[{ sequence = [{ cmd = $CMD }] }]", "", id="nested_sequence"),
+        pytest.param("[[{ cmd = $CMD }]]", "composite[0][0] | ", id="nested_parallel"),
         pytest.param(
             '{ control = { cmd = "poe_test_echo a", executor = "simple" }, '
             'switch = [{ case = "a", cmd = $CMD }] }',
+            "",
             id="switch_case",
         ),
         pytest.param(
             "{ control = { cmd = $CMD }, "
             'switch = [{ case = "active=simple", ref = "matched" }] }',
+            "",
             id="switch_control",
         ),
     ],
 )
-def test_group_executor_applies_to_inline_subtasks(run_poe, temp_pyproject, task_def):
+def test_group_executor_applies_to_inline_subtasks(
+    run_poe, temp_pyproject, task_def, output_prefix
+):
     """
     A task defined inline within a task in a group uses the group's executor
     """
@@ -241,7 +247,7 @@ def test_group_executor_applies_to_inline_subtasks(run_poe, temp_pyproject, task
     )
     result = run_poe("composite", cwd=project_path)
     assert result.code == 0, result.capture
-    assert "active=simple\n" in result.stdout
+    assert result.stdout == f"{output_prefix}active=simple\n"
 
 
 def test_inline_subtask_executor_overrides_group_executor(run_poe, temp_pyproject):
@@ -284,3 +290,33 @@ def test_referenced_subtask_uses_its_own_group_executor(run_poe, temp_pyproject)
     result = run_poe("composite", cwd=project_path)
     assert result.code == 0, result.capture
     assert result.stdout == "active=simple\nactive=simple\n"
+
+
+def test_invalid_group_executor_in_included_file_is_reported(run_poe, temp_pyproject):
+    """
+    An invalid executor on a group from an included file is reported whichever task
+    is run
+    """
+    project_path = temp_pyproject(
+        """
+        [tool.poe]
+        executor = "simple"
+        include = "included.toml"
+        [tool.poe.tasks]
+        ok = "poe_test_echo ok"
+        """
+    )
+    project_path.joinpath("included.toml").write_text(
+        """
+        [groups.grp]
+        executor = { type = "virtualenv", bogus = "x" }
+        [groups.grp.tasks]
+        grouped = "poe_test_echo grouped"
+        """
+    )
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid option 'groups.grp.executor': Unrecognized option 'bogus'"
+    ) in result.capture
+    assert result.stdout == ""
