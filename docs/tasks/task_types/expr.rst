@@ -79,7 +79,7 @@ Templated variables always resolve to strings, including with the :ref:`default 
   [tool.poe.tasks.next-port]
   expr = "int(${PORT:-8000}) + 1"
 
-Inside a string literal, including an f-string, a template is replaced by its value as text, so :toml:`expr = "f'{target_venv} in ${VIRTUAL_ENV}'"` also works. This isn't supported in bytes literals, or in raw strings when the value contains a quote or backslash.
+Inside a string literal, including an f-string, a template is replaced by its value as text, so :toml:`expr = "f'{target_venv} in ${VIRTUAL_ENV}'"` also works.
 
 
 Referencing imported modules in an expression

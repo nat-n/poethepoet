@@ -444,6 +444,9 @@ def test_expr_template_in_string_literal_is_not_code(temp_pyproject, run_poe):
 
         [tool.poe.tasks.whole-spec]
         expr = "f'{3:${POE_TEST_X}}'"
+
+        [tool.poe.tasks.lone-literal]
+        expr = "repr('<${POE_TEST_X}>')"
         """)
     for payload in (
         "' + str(1 + 1) + '",
@@ -463,6 +466,10 @@ def test_expr_template_in_string_literal_is_not_code(temp_pyproject, run_poe):
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "('<>', '<>', '<>', '')\n"
 
+    result = run_poe("lone-literal", cwd=project_path, env={"POE_TEST_X": "a\nb"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "'<a\\nb>'\n"
+
     result = run_poe("whole-spec", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "3\n"
@@ -476,34 +483,18 @@ def test_expr_template_in_string_literal_is_not_code(temp_pyproject, run_poe):
 
 def test_expr_template_in_raw_or_bytes_literal(temp_pyproject, run_poe):
     """
-    A template in a raw string works if its value needs no escaping, and is an error
-    if it does. A template in a bytes literal is a config error.
+    A template in a raw string gets the value as is, and in a bytes literal gets
+    the value encoded as UTF-8.
     """
     project_path = temp_pyproject("""
-        [tool.poe.tasks.raw]
-        expr = "r'${POE_TEST_X}'"
+        [tool.poe.tasks.literals]
+        expr = "(r'<${POE_TEST_X}>', b'<${POE_TEST_X}>')"
         """)
-    result = run_poe("raw", cwd=project_path, env={"POE_TEST_X": "plain"})
+    result = run_poe("literals", cwd=project_path, env={"POE_TEST_X": "a\\b'é"})
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "plain\n"
-
-    result = run_poe("raw", cwd=project_path, env={"POE_TEST_X": "a\\b"})
-    assert result.code == 1
-    assert (
-        "Error: Couldn't insert a template value into a string literal in expr, e.g."
-        " because it's a raw string: r'${POE_TEST_X}'"
-    ) in result.capture
-
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.bytes]
-        expr = "b'${POE_TEST_X}'"
-        """)
-    result = run_poe("bytes", cwd=project_path)
-    assert result.code == 1
-    assert (
-        "Invalid expression: Templates can't be used in a bytes literal in expr:"
-        " b'${POE_TEST_X}'"
-    ) in result.capture
+    expected = ("<a\\b'é>", "<a\\b'é>".encode())
+    assert result.stdout == f"{expected!r}\n"
+    assert result.stderr == ""
 
 
 def test_expr_arg_named_like_env_class(temp_pyproject, run_poe):
