@@ -1019,7 +1019,7 @@ def test_parallel_rejects_executor_on_inline_composite_subtask(temp_pyproject, r
     assert result.code == 1
     assert (
         "Error: Invalid task 'par'\n"
-        "     | Failed to interpret subtask #1 in parallel\n"
+        "     | Failed to interpret subtask #0 in parallel\n"
         "     | From: ConfigValidationError(\"Option 'executor' is not supported by "
         'this task type")\n'
     ) in result.capture
@@ -1313,7 +1313,7 @@ def test_parallel_task_exits_quietly_when_its_output_is_closed(
     ("task_def", "expected_error"),
     [
         ('parallel = "poe_test_echo a"', "Content for ParallelTask must be a list"),
-        ('parallel = [{ help = "x" }]', "Failed to interpret subtask #1 in parallel"),
+        ('parallel = [{ help = "x" }]', "Failed to interpret subtask #0 in parallel"),
     ],
 )
 def test_parallel_with_invalid_content(

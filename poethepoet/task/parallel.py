@@ -180,7 +180,7 @@ class ParallelTask(PoeTask):
                     )
                 except PoeException as error:
                     raise ConfigValidationError(
-                        f"Failed to interpret subtask #{index + 1} in parallel",
+                        f"Failed to interpret subtask #{index} in parallel",
                         task_name=self.name,
                     ) from error
 
