@@ -180,6 +180,25 @@ def test_cmd_multiple_n_positional_absent_is_empty_not_error(run_poe):
     assert result.stderr == ""
 
 
+@pytest.mark.parametrize(
+    ("arg_def", "cli_args"),
+    [("positional = true", ()), ('options = ["--files"]', ("--files",))],
+    ids=["positional", "option"],
+)
+def test_required_multiple_arg_needs_a_value(
+    run_poe, temp_pyproject, arg_def, cli_args
+):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.show-files]
+        cmd = "poe_test_echo ${{files}}"
+        args = [{{ name = "files", required = true, multiple = true, {arg_def} }}]
+        """)
+    result = run_poe("show-files", *cli_args, cwd=project_path)
+    assert result.code == 1
+    assert "Error: Invalid arguments for task 'show-files'" in result.capture
+    assert result.stdout == ""
+
+
 def test_cmd_task_with_cwd_option(run_poe, poe_project_path):
     result = run_poe("cwd", project="cwd")
     assert result.capture == "Poe => poe_test_pwd\n"
@@ -896,6 +915,51 @@ def test_cmd_with_quoted_glob_stars_inside_path_component(run_poe, glob_project)
     assert result.code == 0, result.capture
     assert result.stdout == "../glob_**?.txt\n"
     assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("cmd", "expect_warning"),
+    [
+        ("poe_test_fail 0 3 no_such_file*", True),
+        ("poe_test_fail 0 3 pyproject*", False),
+        ("poe_test_echo no_such_file*", False),
+    ],
+    ids=["unmatched", "matched", "not_failed"],
+)
+def test_cmd_failure_with_unmatched_glob_gives_a_warning(
+    run_poe, temp_pyproject, cmd, expect_warning
+):
+    """
+    If a cmd task fails then a glob that didn't match any files might be the cause
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks]
+        try-glob = "{cmd}"
+        """)
+    result = run_poe("try-glob", cwd=project_path)
+    assert result.code == (3 if "fail" in cmd else 0)
+    assert expect_warning == (
+        "Warning: Poe task failure may be related to a breaking change in poethepoet "
+        "0.36.0 in the default handling of unmatched glob patterns." in result.capture
+    )
+
+
+@pytest.mark.parametrize(
+    ("cmd", "expected_error"),
+    [
+        ("poe_test_echo one; poe_test_echo two", "includes multiple command lines"),
+        ("# poe_test_echo one", "does not include any command lines"),
+    ],
+)
+def test_cmd_must_be_one_command_line(run_poe, temp_pyproject, cmd, expected_error):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks]
+        bad = "{cmd}"
+        """)
+    result = run_poe("bad", cwd=project_path)
+    assert result.code == 1
+    assert f"Error: Invalid cmd task 'bad' {expected_error}\n" in result.capture
+    assert result.stdout == ""
 
 
 def test_cmd_parse_error_reports_one_based_position(run_poe, temp_pyproject):

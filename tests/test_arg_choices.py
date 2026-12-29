@@ -96,6 +96,31 @@ def test_choices_rejects_invalid_value(generate_choices_pyproject, run_poe):
     assert result.stderr == ""
 
 
+@pytest.mark.parametrize(
+    ("arg_type", "choices", "valid_value", "invalid_value"),
+    [("integer", "[1, 2]", "2", "3"), ("float", "[0.5, 1.0]", "1", "2")],
+)
+def test_typed_choices(
+    temp_pyproject, run_poe, arg_type, choices, valid_value, invalid_value
+):
+    """
+    Values are compared with the choices once converted to the type of the arg
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.check]
+        expr = "level"
+        args = [{{ name = "level", type = "{arg_type}", choices = {choices} }}]
+        """)
+    result = run_poe("check", "--level", valid_value, cwd=project_path)
+    assert result.code == 0, result.capture
+    assert float(result.stdout) == float(valid_value)
+
+    result = run_poe("check", "--level", invalid_value, cwd=project_path)
+    assert result.code == 1
+    assert "argument --level: invalid choice: " in result.capture
+    assert result.stdout == ""
+
+
 def test_choices_allow_whitespace_values(generate_choice_task_pyproject, run_poe):
     project_path = generate_choice_task_pyproject("""
             [tool.poe.tasks.check]
