@@ -3,6 +3,8 @@ from collections.abc import Sequence
 
 import pytest
 
+from poethepoet.task import parallel as parallel_module
+
 BUFFER_LIMIT_OVERRIDE = 64
 BUFFER_LIMIT_OVERRIDE_ENV = {"POE_BUFFERED_STDOUT_LIMIT": str(BUFFER_LIMIT_OVERRIDE)}
 
@@ -131,9 +133,7 @@ def test_parallel_task_buffered_output_mode(run_poe_subproc_handle, steps_projec
     ]
 
 
-def test_parallel_task_buffered_output_flushes_on_failure(
-    run_poe_subproc, temp_pyproject
-):
+def test_parallel_task_buffered_output_flushes_on_failure(run_poe, temp_pyproject):
     # A non-zero exit must not swallow buffered output. Here the flush is reached
     # via the failing subtask's own stdout EOF (the async-for ends, then the
     # finally flushes) — distinct from the cancellation test, where a sibling's
@@ -146,7 +146,7 @@ def test_parallel_task_buffered_output_flushes_on_failure(
             output_mode = "buffer"
         """)
 
-    result = run_poe_subproc("buffered_failure", cwd=project_path)
+    result = run_poe("buffered_failure", cwd=project_path)
 
     assert (
         result.stdout == f"{format_parallel_prefix('buffered_failure[0]')}before-fail\n"
@@ -211,64 +211,38 @@ def test_parallel_task_buffered_output_flushes_large_buffers_by_line(
     assert stdout.read().decode().splitlines() == [f"large[0] | {'C' * line_size}"]
 
 
-def test_parallel_task_buffered_long_complete_line_emitted_whole(
-    run_poe_subproc, temp_pyproject
+@pytest.fixture
+def small_buffer_limit(monkeypatch):
+    """
+    Lower the output buffer limit for tests using run_poe. The environment variable for
+    it is only read on import, so it only takes effect with run_poe_subproc.
+    """
+    monkeypatch.setattr(parallel_module, "BUFFERED_STDOUT_LIMIT", BUFFER_LIMIT_OVERRIDE)
+
+
+@pytest.mark.parametrize("output_mode", ["stream", "buffer"])
+def test_parallel_task_long_complete_line_emitted_whole(
+    run_poe, temp_pyproject, small_buffer_limit, output_mode
 ):
     # A complete line is emitted whole with a single prefix even when longer than
     # the buffer limit: it is already fully buffered, so wrapping it would save no
     # memory. Only an incomplete (newline-less) line at the limit is wrapped.
     # line_size is kept well under the read size so the line arrives in a single
     # read and its newline is seen before the limit is reached.
-    line_size = 128
-    project_path = temp_pyproject(f"""
-            [tool.poe.tasks.buffered_huge_line]
-            parallel = [
-              {{ shell = "import sys; sys.stdout.write('X' * {line_size} + chr(10)); sys.stdout.flush()", interpreter = "python" }},
-            ]
-            output_mode = "buffer"
-        """)
-
-    result = run_poe_subproc(
-        "buffered_huge_line",
-        cwd=project_path,
-        env=BUFFER_LIMIT_OVERRIDE_ENV,
-    )
-
-    prefix = format_parallel_prefix("buffered_huge_line[0]")
-    assert result.stdout == f"{prefix}{'X' * line_size}\n"
-
-
-def test_parallel_task_streaming_long_complete_line_emitted_whole(
-    run_poe_subproc, temp_pyproject
-):
-    # Same in streaming mode: a complete line longer than the limit is emitted
-    # whole, not chopped into limit-sized segments. line_size is kept well under
-    # the read size so the line arrives in a single read and its newline is seen
-    # before the limit is reached.
     line_size = 200
     project_path = temp_pyproject(f"""
-            [tool.poe.tasks.streamed_huge_line]
+            [tool.poe.tasks.huge_line]
             parallel = [
               {{ shell = "import sys; sys.stdout.write('X' * {line_size} + chr(10)); sys.stdout.flush()", interpreter = "python" }},
             ]
+            output_mode = "{output_mode}"
         """)
-    prefix = format_parallel_prefix("streamed_huge_line[0]")
-    expected = f"{prefix}{'X' * line_size}\n"
 
-    result = run_poe_subproc(
-        "streamed_huge_line",
-        cwd=project_path,
-        env=BUFFER_LIMIT_OVERRIDE_ENV,
-    )
-    assert result.stdout == expected
+    result = run_poe("-v", "huge_line", cwd=project_path)
 
-    # A line emitted whole was not wrapped, so even in verbose mode it must not
-    # produce a wrap warning.
-    verbose = run_poe_subproc(
-        "-v", "streamed_huge_line", cwd=project_path, env=BUFFER_LIMIT_OVERRIDE_ENV
-    )
-    assert verbose.stdout == expected
-    assert "was wrapped" not in verbose.capture
+    assert result.stdout == f"huge_line[0] | {'X' * line_size}\n"
+    # It was not wrapped, so even in verbose mode there's no warning.
+    assert "was wrapped" not in result.capture
 
 
 def test_parallel_task_oversized_line_does_not_corrupt_sibling(
@@ -309,7 +283,7 @@ def test_parallel_task_oversized_line_does_not_corrupt_sibling(
 
 
 def test_parallel_task_oversized_line_warns_only_when_verbose(
-    run_poe_subproc, temp_pyproject
+    run_poe, temp_pyproject, small_buffer_limit
 ):
     # A wrapped line emits a single warning regardless of how many segments it is
     # split into, and only in verbose mode. The line has no trailing newline so
@@ -326,20 +300,18 @@ def test_parallel_task_oversized_line_warns_only_when_verbose(
         f"{BUFFER_LIMIT_OVERRIDE}B output buffer limit; it was wrapped"
     )
 
-    quiet = run_poe_subproc("warned", cwd=project_path, env=BUFFER_LIMIT_OVERRIDE_ENV)
+    quiet = run_poe("warned", cwd=project_path)
     assert warning not in quiet.capture_lines
     # The over-limit line is flushed whole (all the data accumulated so far), not
     # chopped to a limit-sized slice, with a single synthetic terminating newline.
     assert quiet.stdout == f"{format_parallel_prefix('warned[0]')}{'X' * line_size}\n"
 
-    verbose = run_poe_subproc(
-        "-v", "warned", cwd=project_path, env=BUFFER_LIMIT_OVERRIDE_ENV
-    )
+    verbose = run_poe("-v", "warned", cwd=project_path)
     assert verbose.capture_lines.count(warning) == 1
 
 
 def test_parallel_task_buffered_output_without_trailing_newline(
-    run_poe_subproc, temp_pyproject
+    run_poe, temp_pyproject, small_buffer_limit
 ):
     # A final line shorter than the limit is forwarded as-is via the EOF tail,
     # with no trailing newline added (only an over-limit line is force-wrapped).
@@ -352,19 +324,13 @@ def test_parallel_task_buffered_output_without_trailing_newline(
             output_mode = "buffer"
         """)
 
-    result = run_poe_subproc(
-        "buffered_no_newline",
-        cwd=project_path,
-        env=BUFFER_LIMIT_OVERRIDE_ENV,
-    )
+    result = run_poe("buffered_no_newline", cwd=project_path)
 
     prefix = format_parallel_prefix("buffered_no_newline[0]")
     assert result.stdout == f"{prefix}{'Y' * line_size}"
 
 
-def test_parallel_task_buffered_output_with_prefix_disabled(
-    run_poe_subproc, temp_pyproject
-):
+def test_parallel_task_buffered_output_with_prefix_disabled(run_poe, temp_pyproject):
     # With prefix = false the buffered lines are emitted verbatim, with no
     # prefix prepended to any line of the flushed block.
     project_path = temp_pyproject("""
@@ -376,7 +342,7 @@ def test_parallel_task_buffered_output_with_prefix_disabled(
             prefix = false
         """)
 
-    result = run_poe_subproc("buffered_no_prefix", cwd=project_path)
+    result = run_poe("buffered_no_prefix", cwd=project_path)
 
     assert result.stdout == "line-1\nline-2\n"
 
@@ -431,11 +397,12 @@ def test_parallel_in_sequence_task(run_poe, steps_project):
     assert sorted(parallel_lines) == ["mixed[1][0] | para-1", "mixed[1][1] | para-2"]
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
-def test_customize_parallel_task_prefix(run_poe_subproc):
-    result = run_poe_subproc(
-        "--ansi", "custom_prefix_task", project="parallel", timeout=10
+def test_customize_parallel_task_prefix(run_poe, monkeypatch):
+    # The colors otherwise carry on from those of whichever parallel task ran before
+    monkeypatch.setattr(
+        parallel_module.ParallelTask, "colors", parallel_module.ColorCycle()
     )
+    result = run_poe("--ansi", "custom_prefix_task", project="parallel")
     assert set(result.output_lines) == {
         "\x1b[31m[0 : custom_prefix_task[0]]\x1b[0m I'm Mr. Meeseeks! Look at me!",
         "\x1b[32m[1 : custom_prefix_task[1]]\x1b[0m I'm Mr. Meeseeks! Look at me!",

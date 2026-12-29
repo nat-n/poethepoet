@@ -81,14 +81,14 @@ switch = [{ case = "a", cmd = "poe_test_echo case" }]
     ],
 )
 def test_failed_subtask_exit_code_is_propagated(
-    temp_pyproject, run_poe_subproc, task_name, expected_code
+    temp_pyproject, run_poe, task_name, expected_code
 ):
     """
     A task that fails because one of its subtasks failed exits with the code of the
     first failed subtask, or 1 if it has none
     """
     project_path = temp_pyproject(_TASKS)
-    result = run_poe_subproc(task_name, cwd=project_path)
+    result = run_poe(task_name, cwd=project_path)
     assert result.code == expected_code, result.capture
     assert "sink" not in result.stdout
 
