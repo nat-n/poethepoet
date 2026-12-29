@@ -1,0 +1,4 @@
+# expected_error: Option 'executor' is not supported by this task type
+[tool.poe.tasks.bad]
+sequence = [{ cmd = "echo hi" }]
+executor = "simple"

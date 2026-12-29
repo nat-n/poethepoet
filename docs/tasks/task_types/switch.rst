@@ -19,11 +19,13 @@ This can be used to define a task that runs a different subtask depending on whi
 
 In the above example the control task is an :doc:`expression <expr>` that checks the value of ``sys.platform``, and if running on windows it'll execute :toml:`windows_build`, otherwise it'll fall back to the default case (i.e. the switch item with no case option defined) and execute :toml:`posix_build`.
 
+A ``case`` may be a string, number or boolean, and is converted with ``str()`` before it's compared with the control task's output, so ``case = true`` matches ``True`` but not ``true``.
+
 
 Available task options
 ----------------------
 
-``switch`` tasks support all of the :doc:`standard task options <../options>` with the exception of ``use_exec``.
+``switch`` tasks support all of the :doc:`standard task options <../options>` with the exception of ``use_exec`` and ``executor``.
 
 The following options are also accepted:
 
@@ -32,6 +34,10 @@ The following options are also accepted:
 
 **default** : ``Literal["pass", "fail"]`` :ref:`📖<Don't fail if there's no match>`
   Setting ``default =  "pass"`` will make the task succeed even if no case was matched to the value and there was no default case.
+
+.. note::
+
+  Neither the control task nor the case tasks can declare ``args``, ``deps``, ``uses`` or ``uses_env``; declare them on the switch task instead.
 
 
 Multiple values per case
@@ -75,7 +81,7 @@ Using an :doc:`expr <expr>` task makes it convenient to run a different task dep
 
     [[tool.poe.tasks.check_number.switch]]
     case = "0"
-    expr = "f'{${BEST_NUMBER}} is even')"
+    expr = "f'{${BEST_NUMBER}} is even'"
 
     [[tool.poe.tasks.check_number.switch]]
     case = "1"

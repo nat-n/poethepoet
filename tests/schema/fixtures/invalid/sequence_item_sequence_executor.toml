@@ -1,0 +1,3 @@
+# expected_error: Failed to interpret subtask #0 in sequence
+[tool.poe.tasks.bad]
+sequence = [{ sequence = [{ cmd = "echo hi" }], executor = "simple" }]

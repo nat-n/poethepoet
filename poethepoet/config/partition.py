@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Any, Literal, TypedDict, get_args
 
 from ..exceptions import ConfigValidationError
 from ..options import NoValue, PoeOptions
 from ..options.annotations import Metadata, option_annotation, register_type_alias
-from .primitives import EmptyDict, EnvDefault
+from .primitives import EmptyDict, EnvDefault, ExecutorConfig
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -121,11 +120,8 @@ class GroupConfig:
         self.name = name
         heading = group_def.get("heading", name)
         self.heading = heading if isinstance(heading, str) else name
-        executor = group_def.get("executor")
-        if isinstance(executor, str):
-            # Only the project config normalizes the string form when it's loaded
-            executor = {"type": executor}
-        self.executor = executor if isinstance(executor, dict) else None
+        executor = ExecutorConfig.wrap(group_def.get("executor"), f"group {name!r}")
+        self.executor = executor if isinstance(executor, ExecutorConfig) else None
 
 
 class TaskConfig:
@@ -297,8 +293,8 @@ class ProjectConfig(ConfigPartition):
         array is provided, files will be loaded in the given order.
         """
 
-        executor: Mapping[str, str | Sequence[str] | bool] | str = MappingProxyType(
-            {"type": "auto"}
+        executor: Mapping[str, str | Sequence[str] | bool] | str = ExecutorConfig(
+            {"type": "auto"}, source="the project"
         )
         """
         Configure the executor for running tasks. The type can be 'auto', 'poetry',
@@ -364,8 +360,8 @@ class ProjectConfig(ConfigPartition):
             config = dict(source)
 
             # Normalize executor option:
-            if (executor := config.get("executor")) and isinstance(executor, str):
-                config["executor"] = {"type": executor}
+            if executor := config.get("executor"):
+                config["executor"] = ExecutorConfig.wrap(executor, "the project")
 
             # Normalize group executor options:
             if (groups := config.get("groups")) and isinstance(groups, Mapping):
@@ -384,12 +380,11 @@ class ProjectConfig(ConfigPartition):
                 for item in include_script:
                     if isinstance(item, str):
                         config["include_script"].append({"script": item})
-                    elif isinstance(item, Mapping) and isinstance(
-                        executor_config := item.get("executor"), str
-                    ):
-                        config["include_script"].append(
-                            {**item, "executor": {"type": executor_config}}
+                    elif isinstance(item, Mapping) and "executor" in item:
+                        executor = ExecutorConfig.wrap(
+                            item["executor"], f"include_script {item.get('script')!r}"
                         )
+                        config["include_script"].append({**item, "executor": executor})
                     else:
                         config["include_script"].append(item)
 

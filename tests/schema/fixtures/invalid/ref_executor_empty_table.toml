@@ -1,0 +1,7 @@
+# expected_error: Option 'executor' cannot be set on a ref task
+[tool.poe.tasks.target]
+cmd = "echo target"
+
+[tool.poe.tasks.r]
+ref = "target"
+executor = {}

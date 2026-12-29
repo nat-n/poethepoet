@@ -1,0 +1,6 @@
+# expected_error: Invalid option 'groups.grp.executor': Unrecognized option 'bogus'
+[tool.poe.groups.grp]
+executor = { type = "virtualenv", bogus = "x" }
+
+[tool.poe.groups.grp.tasks]
+grouped = "echo grouped"

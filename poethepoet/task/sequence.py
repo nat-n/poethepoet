@@ -6,7 +6,7 @@ from ..exceptions import ConfigValidationError, ExecutionError, PoeException
 from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from ..config import ConfigPartition, PoeConfig
     from ..config.partition import GroupConfig
@@ -36,6 +36,12 @@ class SequenceTask(PoeTask):
         # A sequence task's output cannot be captured; disinherit the option so
         # it is rejected during config parsing and omitted from the schema.
         capture_stdout: Disinherited[str | None] = None
+
+        # A sequence task never runs in an executor itself, and its subtasks don't
+        # inherit one from it, so reject the option rather than ignore it.
+        executor: Disinherited[
+            Mapping[str, str | Sequence[str] | bool] | str | None
+        ] = None
 
         ignore_fail: Literal[True, False, "return_zero", "return_non_zero"] = False
         """

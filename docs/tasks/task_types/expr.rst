@@ -70,7 +70,16 @@ The expression can reference environment variables using templating syntax as in
 
 In this example the ``VIRTUAL_ENV`` environment variable is templated into the expression using the usual templating syntax, and the ``target_venv`` argument is referenced directly as a variable.
 
+Inside a string literal, including an f-string, a template is replaced by its value as text, so :toml:`expr = "f'{target_venv} in ${VIRTUAL_ENV}'"` also works.
+
 Notice that the expression may be formatted over multiple lines, as in normal python code.
+
+Templated variables always resolve to strings, including with the :ref:`default and alternate value operators <parameter-expansion-operators>`, so convert them as needed:
+
+.. code-block:: toml
+
+  [tool.poe.tasks.next-port]
+  expr = "int(${PORT:-8000}) + 1"
 
 
 Referencing imported modules in an expression

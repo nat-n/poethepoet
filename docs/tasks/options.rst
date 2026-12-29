@@ -209,7 +209,7 @@ You can specify a different executor for a task by providing the ``executor`` op
     cmd      = "gunicorn ./my_app:run"
     executor = { type = "virtualenv", location = "./server.venv" }
 
-This works exactly like the the global option to :ref:`configure the executor<Configure the executor>` except it only impacts the one task. If the task does not specify a different executor type, then it will inherit from and extend the global executor configuration (assuming the type is the same).
+This works exactly like the the global option to :ref:`configure the executor<Configure the executor>` except it only impacts the one task. If the task doesn't set a ``type``, its options extend the executor of its group or the project. Options meant for a different executor type from the one used, for example when ``--executor`` selects another, are ignored.
 
 If you only want to change the executor type but not provide any additional configuration, you can also specify the executor as a simple string like so:
 

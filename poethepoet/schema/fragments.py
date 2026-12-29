@@ -376,9 +376,11 @@ def task_def_with_case_schema(ctx: SchemaContext) -> dict:
     accepts an optional `case` key. Used inside switch tasks.
 
     The case key accepts a single scalar value or a list of scalars.
-    The runtime converts any scalar to a string (str(case)), so integers,
-    booleans, and other non-string scalars are all valid case values per
-    the runtime implementation (see task/switch.py lines 110-114).
+    The runtime converts each case value to a string (str(case)), so strings,
+    numbers and booleans are all valid case values, and an array of them must
+    not be empty (see SwitchTask.TaskSpec in task/switch.py). For compatibility
+    the runtime also accepts other values, such as dates, tables and nested
+    arrays, but the schema doesn't.
 
     Precondition: task_def_schema(ctx) must have been called first so
     the per-task `<key>_task` variants are in ctx.definitions.
@@ -389,14 +391,14 @@ def task_def_with_case_schema(ctx: SchemaContext) -> dict:
     _case_scalar = {
         "anyOf": [
             {"type": "string"},
-            {"type": "integer"},
+            {"type": "number"},
             {"type": "boolean"},
         ]
     }
     case_value_schema = {
         "anyOf": [
             _case_scalar,
-            {"type": "array", "items": _case_scalar},
+            {"type": "array", "items": _case_scalar, "minItems": 1},
         ]
     }
 

@@ -32,10 +32,27 @@ Executables are looked up on the task's ``PATH``
 
 Poe now looks up a task's executable on the ``PATH`` the task runs with, instead of giving precedence to its own ``PATH``. So with :toml:`env = { PATH = "${POE_ROOT}/node_modules/.bin:${PATH}" }` a task runs the project's copy of a tool rather than a global one, and a ``PATH`` set without ``${PATH}`` no longer falls back to poe's own.
 
+Operator values in expr tasks are strings
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In expr tasks, templated variables now always resolve to strings, including with the ``:-`` and ``:+`` operators. Previously the operand was inserted into the expression as Python source, so ``${COUNT:-42}`` gave the number ``42`` when ``COUNT`` was unset, and ``${NAME:-world}`` gave the value of an arg named ``world``, or failed if there was none. To fall back to a Python value, write it outside the template, for example :toml:`expr = "int(${COUNT} or 42) + 1"` or :toml:`expr = "${NAME} or world"`. If you quoted an operand to get a string, as in ``${NAME:-\'world\'}``, drop the quotes.
+
 Inherited args are no longer passed as kwargs to script tasks
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A script task without parentheses, such as :toml:`script = "myapp:build"`, is now called with only the args it declares itself as keyword arguments. Args inherited from a parent task, including a switch task's args for its control and cases, are no longer passed. To pass an inherited arg to the function, name it in the call, for example :toml:`script = "myapp:build(target=target)"`.
+
+``executor`` on sequence, parallel, switch and ref tasks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``executor`` option is now an error on ``sequence``, ``parallel`` and ``switch`` tasks. It was accepted before but had no effect, because their subtasks don't inherit it. To choose the executor for the subtasks, set ``executor`` on each subtask, or on their :ref:`task group<Grouping tasks>`, instead. An empty :toml:`executor = {}` on a ``ref`` task is now also an error.
+
+Also, inline subtasks of a task in a :ref:`task group<Grouping tasks>` now use the group's executor, like the group's other tasks. Previously they used the project's executor.
+
+Task and group executors are checked whichever task runs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An invalid ``executor`` option on a task or group, such as an unknown type, an option that the executor type doesn't take, or any option alongside :toml:`type = "auto"`, is now reported whichever task you run, as it already was for the project's executor. Previously it was only reported when a task that used it ran. An ``executor`` without a ``type`` extends whichever type the task runs with, so it's only reported if no executor type takes its options.
 
 
 0.49.0

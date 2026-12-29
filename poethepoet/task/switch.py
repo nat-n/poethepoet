@@ -6,13 +6,14 @@ from ..exceptions import ConfigValidationError, ExecutionError
 from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, MutableMapping
+    from collections.abc import Mapping, MutableMapping, Sequence
 
     from ..config import ConfigPartition, PoeConfig
     from ..config.partition import GroupConfig
     from ..context import RunContext
     from ..env.task_env import TaskEnv
     from ..executor.task_run import PoeTaskRun
+    from ..options.annotations import Disinherited
     from .base import TaskSpecFactory
 
 
@@ -32,6 +33,12 @@ class SwitchTask(PoeTask):
     __content_type__: ClassVar[type] = list
 
     class TaskOptions(PoeTask.TaskOptions):
+        # A switch task never runs in an executor itself, and its subtasks don't
+        # inherit one from it, so reject the option rather than ignore it.
+        executor: Disinherited[
+            Mapping[str, str | Sequence[str] | bool] | str | None
+        ] = None
+
         control: str | dict
         """
         A required definition for a task to be executed to determine which case
@@ -72,6 +79,16 @@ class SwitchTask(PoeTask):
                                 raise ConfigValidationError(
                                     f"Case {subtask_def.get('case')!r} includes "
                                     f"incompatible option {banned_option!r}"
+                                )
+
+                    # Check the raw control def, since the switch's args replace its
+                    # own
+                    if isinstance(control_def := item.get("control"), dict):
+                        for banned_option in SUBTASK_OPTIONS_BLOCKLIST:
+                            if banned_option in control_def:
+                                raise ConfigValidationError(
+                                    "Control task includes incompatible option "
+                                    f"{banned_option!r}"
                                 )
 
                 yield item
@@ -122,6 +139,13 @@ class SwitchTask(PoeTask):
                     )
                 case_task_def = dict(switch_item, args=switch_args)
                 case = case_task_def.pop("case", DEFAULT_CASE)
+                # Other values match via str() as they always have, though the
+                # schema only accepts strings, numbers and booleans
+                if case == []:
+                    raise ConfigValidationError(
+                        "Invalid case [], expected a value or a non-empty array",
+                        task_name=self.name,
+                    )
                 case_tuple = (
                     tuple(str(value) for value in case)
                     if isinstance(case, list)
@@ -217,10 +241,11 @@ class SwitchTask(PoeTask):
         not plain task defs. Reference `task_def_with_case` (registered
         by the orchestrator in build_schema). The `control` field is
         constrained to the task types the runtime accepts as a control
-        task, sourced from ``CONTROL_TASK_TYPES``. ``capture_stdout`` is
-        forbidden alongside inline sequence or parallel cases, including those
-        of nested switches (the runtime also rejects cases that reference such
-        a task).
+        task, sourced from ``CONTROL_TASK_TYPES``, and may not declare
+        ``capture_stdout`` or the options in ``SUBTASK_OPTIONS_BLOCKLIST``.
+        ``capture_stdout`` is forbidden alongside inline sequence or parallel
+        cases, including those of nested switches (the runtime also rejects cases
+        that reference such a task).
         """
         fragment = super().__schema_fragment__(ctx)
         fragment["properties"]["switch"]["items"] = {
@@ -245,8 +270,12 @@ class SwitchTask(PoeTask):
                 {"type": "string"},
                 *({"$ref": f"#/definitions/{key}_task"} for key in CONTROL_TASK_TYPES),
             ],
-            # The control task's output is always captured to select the case
-            "properties": {"capture_stdout": False},
+            # The control task's output is always captured to select the case, and
+            # it can't declare args or dependencies of its own
+            "properties": {
+                "capture_stdout": False,
+                **dict.fromkeys(SUBTASK_OPTIONS_BLOCKLIST, False),
+            },
         }
         if control_description:
             control_schema["description"] = control_description
@@ -299,7 +328,7 @@ class SwitchTask(PoeTask):
 
         self.control_task = self.spec.control_task_spec.create_task(
             invocation=control_invocation,
-            ctx=TaskContext.from_task(self, self.spec),
+            ctx=TaskContext.from_task(self, self.spec.control_task_spec),
             capture_stdout=True,
         )
 
@@ -349,6 +378,9 @@ class SwitchTask(PoeTask):
 
         if case_task is None:
             if self.spec.options.default == "pass":
+                if self.capture_stdout is True:
+                    # No case task ran, so the output of this task is empty
+                    context.save_task_output(self.invocation, b"")
                 return
             raise ExecutionError(
                 f"Control value {control_task_output!r} did not match any cases in "
