@@ -267,11 +267,12 @@ def test_nested_without_ignore(generate_pyproject, run_poe):
 
 def test_nested_lvl1_return_non_zero(generate_pyproject, run_poe):
     project_path = generate_pyproject(lvl1_ignore_fail="return_non_zero")
-    result = run_poe("lvl1_seq", cwd=project_path)
+    result = run_poe("lvl2_seq", cwd=project_path)
     assert result.code == 1, "Expected non-zero result"
     assert "task 1 error" in result.capture, "Expected first task in log"
     assert "task 2 error" in result.capture, "Expected second task in log"
-    assert "task 3 success" in result.capture, "Expected third task in log"
+    assert result.stdout.count("task 3 success") == 1, "Only lvl1_seq should run task 3"
+    assert "Sequence aborted after failed subtask 'lvl1_seq'" in result.capture
     assert "Subtasks 'task_1', 'task_2' returned non-zero exit status" in result.capture
 
 

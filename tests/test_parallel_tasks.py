@@ -639,6 +639,78 @@ def test_parallel_rejects_executor_on_inline_composite_subtask(temp_pyproject, r
     assert result.stdout == ""
 
 
+@pytest.mark.parametrize("task_type", ["parallel", "sequence"])
+def test_dry_run_displays_all_subtasks(run_poe, temp_pyproject, task_type):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks]
+        leaf = "poe_test_echo leaf"
+
+        [tool.poe.tasks.parent]
+        {task_type} = [
+          "leaf",
+          ["leaf", {{ cmd = "poe_test_echo nested" }}],
+          {{ expr = "1 + 1" }},
+        ]
+        """)
+    result = run_poe("-d", "parent", cwd=project_path)
+    assert result.code == 0
+    assert sorted(result.capture_lines) == [
+        "Poe => 1 + 1",
+        "Poe => poe_test_echo leaf",
+        "Poe => poe_test_echo leaf",
+        "Poe => poe_test_echo nested",
+    ]
+    assert result.stdout == ""
+
+
+def test_parallel_default_item_type(run_poe, temp_pyproject):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.items]
+        parallel = ["1 + 1", "2 + 2"]
+        default_item_type = "expr"
+        """)
+    result = run_poe("items", cwd=project_path)
+    assert result.code == 0
+    assert sorted(result.output_lines) == ["items[0] | 2", "items[1] | 4"]
+
+
+@pytest.mark.parametrize(
+    "option", ['prefix = "{nope}"', 'prefix = "{"', 'prefix_template = "{nope}"']
+)
+def test_parallel_with_invalid_prefix_format(run_poe, temp_pyproject, option):
+    """
+    If the prefix can't be formatted then poe warns about it and leaves it out
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.para]
+        parallel = [{{ cmd = "poe_test_echo hi" }}]
+        {option}
+        """)
+    result = run_poe("para", cwd=project_path)
+    assert result.code == 0
+    assert result.stdout == "hi\n"
+    assert (
+        "Warning: Failed to format prefix for parallel subtask 'para[0]'"
+        in result.capture
+    )
+
+
+@pytest.mark.parametrize("output_mode", ["stream", "buffer"])
+def test_parallel_leaves_stderr_alone(run_poe, temp_pyproject, output_mode):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.para]
+        parallel = [{{ interpreter = "python", shell = '''
+        import sys
+        print("to stdout")
+        print("to stderr", file=sys.stderr)
+        ''' }}]
+        output_mode = "{output_mode}"
+        """)
+    result = run_poe("para", cwd=project_path)
+    assert result.stdout == "para[0] | to stdout\n"
+    assert result.stderr == "to stderr\n"
+
+
 def test_parallel_subtask_ref_to_task_with_deps_and_uses(temp_pyproject, run_poe):
     """
     A named task with deps and uses still has them honoured when it is referenced
