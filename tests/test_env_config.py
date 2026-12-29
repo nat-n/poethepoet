@@ -61,80 +61,32 @@ def test_substitution_in_envvar(temp_pyproject, run_poe):
 
 
 # ---------------------------------------------------------------------------
-# Parameter expansion operators (:- and :+) in env config
+# Parameter expansion in each place that config is templated. The semantics of the
+# operators are covered by helpers/parse/test_command_parsing.py
 # ---------------------------------------------------------------------------
 
 
-def test_default_value_in_global_env(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.env]
-        GREETING = "${NAME:-world}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${GREETING}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "world\n"
-    assert result.stderr == ""
-
-
-def test_default_value_overridden_in_global_env(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.env]
-        GREETING = "${NAME:-world}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${GREETING}"
-        """)
-    result = run_poe("show", cwd=project_path, env={"NAME": "alice"})
-    assert result.code == 0
-    assert result.stdout == "alice\n"
-    assert result.stderr == ""
-
-
-def test_default_value_with_empty_env_var(temp_pyproject, run_poe):
+def test_param_expansion_in_global_env(temp_pyproject, run_poe):
     """
-    An env var set to empty string is treated as unset for :- purposes.
+    Values in the env option support operators, but a bare $VAR is left as is.
     """
     project_path = temp_pyproject("""
         [tool.poe.env]
-        GREETING = "${NAME:-world}"
+        GREETING = "${POE_TEST_NAME:-world}"
+        FLAG = "${POE_TEST_NAME:+--named}"
+        BARE = "$POE_TEST_NAME"
 
         [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${GREETING}"
-        """)
-    result = run_poe("show", cwd=project_path, env={"NAME": ""})
-    assert result.code == 0
-    assert result.stdout == "world\n"
-    assert result.stderr == ""
-
-
-def test_alternate_value_in_global_env(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.env]
-        FLAG_DISPLAY = "${VERBOSE:+--verbose}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo flag=${FLAG_DISPLAY}"
-        """)
-    result = run_poe("show", cwd=project_path, env={"VERBOSE": "1"})
-    assert result.code == 0
-    assert result.stdout == "flag=--verbose\n"
-    assert result.stderr == ""
-
-
-def test_alternate_value_unset_in_global_env(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.env]
-        FLAG_DISPLAY = "${VERBOSE:+--verbose}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo flag=${FLAG_DISPLAY}"
+        cmd = "poe_test_echo ${GREETING} flag=${FLAG} ${BARE}"
         """)
     result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "flag=\n"
+    assert result.code == 0, result.capture
+    assert result.stdout == "world flag= $POE_TEST_NAME\n"
+    assert result.stderr == ""
+
+    result = run_poe("show", cwd=project_path, env={"POE_TEST_NAME": "alice"})
+    assert result.code == 0, result.capture
+    assert result.stdout == "alice flag=--named $POE_TEST_NAME\n"
     assert result.stderr == ""
 
 
@@ -167,18 +119,6 @@ def test_env_composition_with_default(temp_pyproject, run_poe):
     assert result.stderr == ""
 
 
-def test_default_value_in_arg_default(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${greeting}"
-        args = [{ name = "greeting", default = "${SALUTATION:-hello}" }]
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "hello\n"
-    assert result.stderr == ""
-
-
 def test_default_value_in_arg_default_overridden(temp_pyproject, run_poe):
     project_path = temp_pyproject("""
         [tool.poe.tasks.show]
@@ -202,23 +142,6 @@ def test_default_value_in_sequence_item_env(temp_pyproject, run_poe):
     assert result.code == 0
     assert result.stdout == "latest\n"
     assert result.stderr == ""
-
-
-def test_default_value_in_capture_stdout(temp_pyproject, run_poe, tmp_path):
-    """
-    ${VAR:-default} in a capture_stdout path.
-    """
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    project_path = temp_pyproject(f"""
-        [tool.poe.tasks.show]
-        cmd = "echo captured"
-        capture_stdout = "{output_dir.as_posix()}/${{OUTFILE:-result.txt}}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stderr == ""
-    assert (output_dir / "result.txt").read_text().strip() == "captured"
 
 
 VENV_BIN_DIR = str(Path(sys.executable).parent)
