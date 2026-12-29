@@ -34,12 +34,6 @@ def is_windows():
     return sys.platform == "win32"
 
 
-@pytest.fixture
-def delay_factor(request):
-    execution_count = getattr(request.node, "execution_count", 1)
-    return 2 ** (execution_count - 1)
-
-
 @pytest.fixture(scope="session")
 def pyproject():
     with PROJECT_TOML.open("rb") as toml_file:
@@ -440,16 +434,6 @@ def run_poetry(request, use_virtualenv, poe_project_path, tmp_path_factory):
                 )
             )
         yield run_poetry
-
-
-@pytest.fixture(scope="session")
-def esc_prefix(is_windows):
-    """
-    When executing on windows it's not necessary to escape the $ for variables
-    """
-    if is_windows:
-        return ""
-    return "\\"
 
 
 @pytest.fixture(scope="session")

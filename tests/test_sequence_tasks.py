@@ -1,7 +1,7 @@
 import pytest
 
 
-def test_sequence_task(run_poe, esc_prefix):
+def test_sequence_task(run_poe):
     result = run_poe("composite_task", project="sequences")
     assert result.capture == (
         "Poe => poe_test_echo Hello\n"
@@ -12,7 +12,7 @@ def test_sequence_task(run_poe, esc_prefix):
     assert result.stderr == ""
 
 
-def test_a_script_sequence_task_with_args(run_poe, esc_prefix):
+def test_a_script_sequence_task_with_args(run_poe):
     # This should be exactly the same as calling the composite_task task directly
     result = run_poe("greet-multiple", "--mouse=Jerry", project="sequences")
     assert result.capture == (

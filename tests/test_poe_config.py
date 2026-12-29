@@ -2,10 +2,6 @@ import re
 
 import pytest
 
-# Setting POETRY_VIRTUALENVS_CREATE stops poetry from creating the virtualenv and
-# spamming about it in stderr
-poetry_vars = {"POETRY_VIRTUALENVS_CREATE": "false"}
-
 
 def test_setting_default_task_type(run_poe):
     # Also tests passing of extra_args to sys.argv, without expanding them
@@ -14,7 +10,6 @@ def test_setting_default_task_type(run_poe):
         "nat,",
         "welcome to ${POE_ROOT}",
         project="scripts",
-        env=poetry_vars,
     )
     assert result.capture == "Poe => echo-args nat, 'welcome to ${POE_ROOT}'\n"
     assert result.stdout == "hello nat, welcome to ${POE_ROOT}\n"
@@ -33,7 +28,7 @@ def test_setting_default_array_item_task_type(run_poe):
 
 
 def test_setting_global_env_vars(run_poe):
-    result = run_poe("travel", env=poetry_vars)
+    result = run_poe("travel")
     assert (
         result.capture == "Poe => poe_test_echo 'from EARTH to'\nPoe => 'travel[1]'\n"
     )
@@ -75,7 +70,7 @@ def test_partially_decrease_verbosity(run_poe, high_verbosity_project_path):
 
 
 def test_decrease_verbosity(run_poe):
-    result = run_poe("-q", "part1", env=poetry_vars)
+    result = run_poe("-q", "part1")
     assert result.capture == ""
     assert result.stdout == "Hello\n"
     result.assert_no_err()

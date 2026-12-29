@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 
-def test_call_echo_task(run_poe_subproc, projects, esc_prefix, is_windows):
+def test_call_echo_task(run_poe_subproc, projects, is_windows):
     result = run_poe_subproc("echo", "foo", "!", project="cmds")
     if is_windows:
         assert result.capture == (

@@ -5,10 +5,6 @@ import pytest
 
 from poethepoet import __version__
 
-# Setting POETRY_VIRTUALENVS_CREATE stops poetry from creating the virtualenv and
-# spamming about it in stderr
-poetry_vars = {"POETRY_VIRTUALENVS_CREATE": "false"}
-
 
 def test_call_no_args(run_poe):
     result = run_poe()
@@ -137,7 +133,7 @@ def test_pass_dry_run_and_verbosity_to_script(run_poe):
 
 
 def test_poe_env_vars_are_set(run_poe_subproc):
-    result = run_poe_subproc("show_env", env=poetry_vars)
+    result = run_poe_subproc("show_env")
     assert result.capture == "Poe => poe_test_env\n"
     for env_var in (
         "POE_VERBOSITY=0",

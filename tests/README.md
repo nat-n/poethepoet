@@ -37,6 +37,8 @@ tests/
 |   |-- harness.py         # library implementing a test harness for zsh completion scripts
 |   |-- test_bash_completion.py
 |   |-- test_bash_completion_harness.py
+|   |-- test_completion_builtins.py
+|   |-- test_fish_completion.py
 |   |-- test_powershell_completion.py
 |   |-- test_zsh_completion.py
 |   `-- test_zsh_completion_harness.py
@@ -120,7 +122,7 @@ The following pytest marks are used systematically:
 
 - `@pytest.mark.slow`: is applied to tests that usually take more than a couple of seconds, such as tests that require setting up a venv
 - `@pytest.mark.schema`: is auto-applied to the slow schema parity tests in `tests/schema/` (see `tests/schema/conftest.py`); these are excluded from `poe test` and `poe test-quick`, and are run via `poe test-schema` (or `poe check`)
-- `@pytest.mark.flaky`: is used to mark tests that are prone to race conditions, so may need to be retried
+- `@pytest.mark.flaky`: is used to mark tests that are prone to race conditions, so may need to be retried. No test currently needs it. Rather than relying on sleeps, make subtasks wait for each other via files, like the `steps_project` fixture in `test_parallel_tasks.py` does
 - `@pytest.mark.skipif`: is used if a test is not expected to be able to run in all environments, such as if it requires a certain undeclared external dependency from the host
 
 Some other pytest marks are also used in the standard way, such as `parametrize`, `usefixtures`, or `asyncio`

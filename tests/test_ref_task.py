@@ -3,11 +3,9 @@ import uuid
 import pytest
 
 
-def test_ref_task(run_poe, projects, esc_prefix, is_windows):
+def test_ref_task(run_poe, projects, is_windows):
     # This should be exactly the same as calling the echo task directly
-    result = run_poe(
-        "also_echo", "foo", "!", env={"POETRY_VIRTUALENVS_CREATE": "false"}
-    )
+    result = run_poe("also_echo", "foo", "!")
     if is_windows:
         assert result.capture == (  # windows paths need quotes
             "Poe => poe_test_echo "
