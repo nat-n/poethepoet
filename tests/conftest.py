@@ -1,8 +1,6 @@
 import asyncio
-import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import sys
@@ -197,9 +195,9 @@ class PoeTestRunHandle(NamedTuple):
             task_out, task_err = self.process.communicate(timeout=timeout)
         except TimeoutExpired as error:
             returncode = 124
-            self.process.send_signal(signal.SIGINT)
             task_out = error.stdout or b""
             task_err = error.stderr or b""
+            self.close()
 
         with self.capture_path.open("rb") as output_file:
             captured_output = (
@@ -217,72 +215,79 @@ class PoeTestRunHandle(NamedTuple):
         print(result)  # when a test fails this is usually useful to debug
         return result
 
+    def close(self):
+        """
+        Stop the process if it's still running, letting it first stop its own
+        subprocesses if possible.
+        """
+        if self.process.poll() is None and sys.platform != "win32":
+            self.process.send_signal(signal.SIGINT)
+            with suppress(TimeoutExpired):
+                self.process.wait(timeout=5)
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+        for pipe in (self.process.stdout, self.process.stderr):
+            pipe.close()
+
+
+# Poe's own output goes to a separate file, so that tests can distinguish it from the
+# stderr of the tasks it runs
+POE_SUBPROC_SCRIPT = (
+    "import sys;"
+    "from poethepoet.app import PoeThePoet;"
+    "cwd, capture_path, *cli_args = sys.argv[1:];"
+    "poe = PoeThePoet(cwd=cwd, output=open(capture_path, 'w'));"
+    "sys.exit(poe(cli_args))"
+)
+
 
 @pytest.fixture
-def run_poe_subproc_handle(temp_file, is_windows):
-    coverage_setup = (
-        "from coverage import Coverage;"
-        rf"Coverage(data_file=r\"{PROJECT_ROOT.joinpath('.coverage')}\").start();"
-    )
-    wrapper_script_template = (
-        '"{coverage_setup}'
-        "import json;"
-        "from poethepoet.app import PoeThePoet;"
-        "from pathlib import Path;"
-        r"poe = PoeThePoet(cwd=r\"{cwd}\", config={config}, output={output});"
-        'exit(poe([{run_args}]));"'
-    )
+def run_poe_subproc_handle(temp_file):
+    """
+    Return a function that starts poe in a subprocess, and returns a handle for
+    interacting with it while it runs. It's stopped after the test if still running.
+    """
+    handles: list[PoeTestRunHandle] = []
 
     def run_poe_subproc_handle(
         *run_args: str,
         cwd: str,
-        config_arg: str = "None",
-        shell: bool = False,
-        coverage: bool = not is_windows,
         env: dict[str, str] | None = None,
     ) -> PoeTestRunHandle:
-        wrapper_script = wrapper_script_template.format(
-            coverage_setup=(coverage_setup if coverage else ""),
-            cwd=cwd,
-            config=config_arg,
-            run_args=",".join(f'r\\"{arg}\\"' for arg in run_args),
-            output=rf"open(r\"{temp_file}\", \"w\")",
-        )
-
-        subproc_env = build_poe_test_env(env)
-
-        if coverage:
-            subproc_env["COVERAGE_PROCESS_START"] = str(PROJECT_TOML)
-
         poeproc = Popen(
-            (
-                f"{sys.executable} -c {wrapper_script}"
-                if shell
-                else [sys.executable, "-c", *shlex.split(wrapper_script)]
-            ),
-            shell=shell,
+            [
+                sys.executable,
+                "-c",
+                POE_SUBPROC_SCRIPT,
+                str(cwd),
+                str(temp_file),
+                *run_args,
+            ],
             stdout=PIPE,
             stderr=PIPE,
-            env=subproc_env,
+            env=build_poe_test_env(env),
         )
-        return PoeTestRunHandle(
+        handle = PoeTestRunHandle(
             invocation=run_args,
             working_dir=cwd,
             process=poeproc,
             capture_path=temp_file,
         )
+        handles.append(handle)
+        return handle
 
-    return run_poe_subproc_handle
+    yield run_poe_subproc_handle
+
+    for handle in handles:
+        handle.close()
 
 
 @pytest.fixture
-def run_poe_subproc(run_poe_subproc_handle, projects, tmp_path, is_windows):
+def run_poe_subproc(run_poe_subproc_handle, projects):
     def run_poe_subproc(
         *run_args: str,
         cwd: str | None = None,
-        config: Mapping[str, Any] | None = None,
-        shell: bool = False,
-        coverage: bool = not is_windows,
         env: dict[str, str] | None = None,
         project: str | None = None,
         timeout: int = 30,
@@ -290,26 +295,8 @@ def run_poe_subproc(run_poe_subproc_handle, projects, tmp_path, is_windows):
         if cwd is None:
             cwd = str(projects.get(project, projects["example"]))
 
-        if config is not None:
-            config_path = tmp_path.joinpath("tmp_test_config_file")
-            with config_path.open("w") as config_file:
-                json.dump(config, config_file)
-            config_arg = rf"json.load(open(r\"{config_path}\"))"
-
-        else:
-            config_arg = "None"
-
-        handle = run_poe_subproc_handle(
-            *run_args,
-            cwd=cwd,
-            config_arg=config_arg,
-            shell=shell,
-            coverage=coverage,
-            env=env,
-        )
-        result = handle.result(timeout=timeout)
-        print(result)  # when a test fails this is usually useful to debug
-        return result
+        handle = run_poe_subproc_handle(*run_args, cwd=cwd, env=env)
+        return handle.result(timeout=timeout)
 
     return run_poe_subproc
 

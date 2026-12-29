@@ -7,15 +7,14 @@ import pytest
 poetry_vars = {"POETRY_VIRTUALENVS_CREATE": "false"}
 
 
-def test_setting_default_task_type(run_poe_subproc, esc_prefix):
+def test_setting_default_task_type(run_poe):
     # Also tests passing of extra_args to sys.argv, without expanding them
-    result = run_poe_subproc(
+    result = run_poe(
         "echo-args",
         "nat,",
-        r"welcome to " + esc_prefix + "${POE_ROOT}",
+        "welcome to ${POE_ROOT}",
         project="scripts",
         env=poetry_vars,
-        shell=True,
     )
     assert result.capture == "Poe => echo-args nat, 'welcome to ${POE_ROOT}'\n"
     assert result.stdout == "hello nat, welcome to ${POE_ROOT}\n"
