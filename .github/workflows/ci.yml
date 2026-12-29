@@ -28,7 +28,7 @@ jobs:
           python-version: 3.13
           cache: poetry
 
-      # poe schema-build (run by schema-check-drift and test-schema) shells out to
+      # poe schema-build (run by schema-check-drift) shells out to
       # `npx prettier` for SchemaStore-compatible formatting.
       - uses: actions/setup-node@v7
         with:
