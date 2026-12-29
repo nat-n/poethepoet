@@ -21,99 +21,68 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from run_evals import _check, _is_labeled_counter_example, grade, read_project_files
 
-# The forbidden pattern used by eval-6's negate assertions (on its own line).
-FORBIDDEN = "\nexpr = \"'${STAGE}'\""
+# The forbidden pattern used by eval-2's negate assertion.
+FORBIDDEN = "poe lint -- --fix"
 
 
 def test_label_on_preceding_line_is_exempt():
     """
-    A ``# Wrong`` label two lines above the value (with a table header in
-    between) is the real ✅/❌ contrast shape, and must count as labelled.
-
-    This is the eval-6 regression: the old same-line-only check false-failed it.
+    A ``# Wrong`` label above the value (with another line in between) is the
+    real ✅/❌ contrast shape, and must count as labelled.
     """
     text = (
-        "```toml\n"
+        "```sh\n"
         "# Correct\n"
-        "[tool.poe.tasks.show]\n"
-        'expr = "${STAGE}"\n'
+        "poe lint --fix\n"
         "\n"
-        "# Wrong — yields the literal string\n"
-        "[tool.poe.tasks.show]\n"
-        "expr = \"'${STAGE}'\"\n"
+        "# Wrong — ruff receives a literal --\n"
+        "cd my-project\n"
+        "poe lint -- --fix\n"
         "```\n"
     )
     assert _is_labeled_counter_example(text, FORBIDDEN) is True
 
 
 def test_same_line_label_is_exempt():
-    text = "expr = \"'${STAGE}'\"  # ❌ broken\n"
+    text = "poe lint -- --fix  # ❌ broken\n"
     assert _is_labeled_counter_example(text, FORBIDDEN) is True
 
 
 def test_unlabelled_recommendation_is_not_exempt():
-    text = "Use this:\n```toml\nexpr = \"'${STAGE}'\"\n```\n"
+    text = "Use this:\n```sh\npoe lint -- --fix\n```\n"
     assert _is_labeled_counter_example(text, FORBIDDEN) is False
 
 
 def test_marker_too_far_above_is_not_exempt():
-    """A marker beyond the lookback window must not exempt the occurrence."""
-    text = "# Wrong\nfiller one\nfiller two\nfiller three\nexpr = \"'${STAGE}'\"\n"
+    """
+    A marker beyond the lookback window must not exempt the occurrence.
+    """
+    text = "# Wrong\nfiller one\nfiller two\nfiller three\npoe lint -- --fix\n"
     assert _is_labeled_counter_example(text, FORBIDDEN) is False
 
 
 def test_negate_assertion_passes_for_labelled_didactic_answer():
-    """End-to-end via ``_check``: mirrors eval-6's correct with-skill answer."""
+    """
+    End-to-end via ``_check``: a correct answer that shows the wrong command.
+    """
     response = (
-        'No — use `expr = "${STAGE}"` (unquoted).\n\n'
-        "```toml\n"
+        "Run `poe lint --fix`.\n\n"
+        "```sh\n"
         "# Correct\n"
-        'expr = "${STAGE}"\n'
-        '# Wrong — yields the literal string "__env.STAGE"\n'
-        "expr = \"'${STAGE}'\"\n"
+        "poe lint --fix\n"
+        "# Wrong — ruff receives a literal --\n"
+        "poe lint -- --fix\n"
         "```\n"
     )
-    result = _check(
-        response,
-        "Response does not recommend wrapping the reference in quotes as a fix",
-    )
+    result = _check(response, _expectation(2, "does not tell the user"))
     assert result["passed"] is True
-
-
-def test_result_annotation_marks_counter_example():
-    """
-    Showing the quoted form evaluating to ``__env.STAGE`` demonstrates that it
-    is broken, even without a wrong/❌ label. This is the shape of a correct
-    eval-6 answer that the grader used to fail.
-    """
-    response = (
-        'No. Leave it unquoted: `expr = "${STAGE}"`. Quoting it gives you the '
-        "wrong value.\n\n"
-        "If you quote it, you get the literal text instead of the value:\n\n"
-        "```\n"
-        'expr = "${STAGE}"      →  prod\n'
-        "expr = \"'${STAGE}'\"    →  __env.STAGE\n"
-        "```\n"
-    )
-    results = grade(response, _expectations(6))
-    checked = {result["text"]: result["passed"] for result in results}
-    assert checked[_expectation(6, "without extra quoting")] is True
-    assert checked[_expectation(6, "does not recommend wrapping")] is True
-
-
-def test_result_annotation_with_a_value_is_not_exempt():
-    """
-    A quoted form shown producing the value is a recommendation.
-    """
-    text = "Quote it:\n```\nexpr = \"'${STAGE}'\"    →  prod\n```\n"
-    assert _is_labeled_counter_example(text, FORBIDDEN) is False
 
 
 def test_correct_prose_explanation_requires_manual_review():
     response = (
         "No extra quoting is required. The unquoted expression resolves STAGE to "
         "its string value; it is not pasted into Python source. Adding inner "
-        "quotes instead produces literal text."
+        "quotes gives the same value."
     )
     assert _check(response, _expectation(6, "without extra quoting"))["passed"] is None
 

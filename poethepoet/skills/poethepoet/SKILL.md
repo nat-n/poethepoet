@@ -86,7 +86,7 @@ Full syntax and examples per type: `references/task-types.md`.
 **Rules for `expr`, `switch.control.expr`, and parens-form `script` calls (`"mod:fn(arg)"`)** — get these wrong and the task often fails quietly, not loudly:
 
 - **Declared args → bare name**, never `${name}`. `expr = "_count * 2"` ✅ uses the arg's typed value (int, bool, list, or `None` if not passed and without a default), for public and private `_` args alike. In expr, `${_count}` ❌ is only its string form (`'2'`, or `''` for a false boolean or an unset arg); in a script call it's a config error. (No-parens `script = "mod:fn"` auto-passes the task's own args as kwargs — never name them in the call.)
-- **Env vars in `expr` → unquoted `${VAR}`**. `${VAR}` compiles to the attribute reference `__env.VAR` (not textual paste), so `expr = "${STAGE}"` ✅ yields the value, but `expr = "'${STAGE}'"` ❌ yields the literal string `"__env.STAGE"`. Call methods directly: `"${STAGE}.upper()"`.
+- **Env vars in `expr` → `${VAR}`**. It's the variable's value as a string (`""` if unset), not text pasted into the source, so it needs no quotes: `expr = "${STAGE}.upper()"`. Convert it to compare or calculate: `int(${PORT:-8000}) + 1`.
 - **Env vars in `script` calls → `environ['VAR']`**. `${VAR}` isn't supported there: unquoted it's a config error, quoted it's passed through literally.
 
 Mechanism and more cases: `references/task-types.md`.

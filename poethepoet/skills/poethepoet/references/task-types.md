@@ -78,10 +78,10 @@ args = [
 **Private args in call expression**:
 
 ```toml
-script = "deploy:main(_env, dry_run=_dry_run)"
+script = "deploy:main(_env, dry_run=_dry, region=environ['AWS_REGION'])"
 args = [
   { name = "_env", positional = true },
-  { name = "_dry_run", type = "boolean", options = ["--dry-run"] }
+  { name = "_dry", type = "boolean", options = ["--dry-run"] }
 ]
 ```
 
@@ -313,8 +313,8 @@ What this shows:
 **Constraints**:
 
 - Control task type must be `expr`, `cmd`, or `script`.
-- Matching is by string comparison: the control output is `str()`-ed and compared against each `case` value (also `str()`-ed).
-- `args` declared on the switch task propagate automatically to the control task **and** every case task. Cases may **not** redeclare `args`, `uses`, `uses_env`, or `deps`.
+- Matching is by string comparison: the control output is `str()`-ed and compared against each `case` value (also `str()`-ed, so `case = true` matches `True`, not `true`).
+- `args`, `deps`, `uses` and `uses_env` go on the switch task, and reach the control task **and** every case task. Neither the control nor the cases may declare them.
 - A switch's stdout is the selected case's stdout. The control's output is consumed to pick the case and is never printed or captured, so a private switch task is a clean way to compute a value with branches for another task's `uses`.
 
 **Branching on a private (`_`-prefixed) arg**: in an `expr` control, reference it by **bare variable name**, as for a public arg:
@@ -341,18 +341,18 @@ Evaluates a Python expression and prints the result to stdout.
 
 Use when: outputting computed values, platform checks, file counts, or lightweight validation.
 
-> **Common misconception — `${VAR}` is NOT textual substitution.** It is tempting to assume `${STAGE}` gets pasted into the Python source so that `expr = "${STAGE}"` becomes the bare name `staging` and raises `NameError` (so you'd need to "quote it" as `expr = "'${STAGE}'"`). **This is wrong.** `${VAR}` is rewritten to an *attribute reference* on an injected class — internally `${STAGE}` becomes `__env.STAGE`, which evaluates to the string value at runtime. Compare:
->
-> - ✅ `expr = "${STAGE}"` → Python source becomes `__env.STAGE` → yields the string value (e.g. `"staging"`).
-> - ❌ `expr = "'${STAGE}'"` → Python source becomes `'__env.STAGE'` → yields the **literal string** `"__env.STAGE"` (NOT the value of `STAGE`). The "defensive" outer quotes actively break the expression.
->
-> To call a method on the value, do **not** wrap it: `expr = "${STAGE}.upper()"` → `__env.STAGE.upper()` → yields `"STAGING"`. (Writing `"'${STAGE}'.upper()"` would call `.upper()` on the literal string `"__env.STAGE"` and return `"__ENV.STAGE"` — broken.)
+**Referencing env vars.** `${VAR}` is the variable's value as a Python string (`""` if unset), including with the `:-` and `:+` operators. It isn't pasted into the source as text, so it needs no quotes:
+
+- `expr = "${STAGE}.upper()"` gives `STAGING` when `STAGE` is `staging`
+- `expr = "${CI} == 'true'"` gives `False` when `CI` isn't set
+- `expr = "int(${PORT:-8000}) + 1"` converts the value first, since `${PORT:-8000}` is `"8000"`, never a number
+- `expr = "f'{_version} on ${STAGE}'"` also works: inside a string literal, `${STAGE}` is replaced by the value
+
+The text after `:-` or `:+` is never a Python name. To fall back to an arg, use `or`: `${NAME} or _name`.
 
 **Referencing declared args.** A declared arg (public or private `_`) is in scope as a **bare Python variable** under its declared name, with its declared type. The canonical form is `expr = "AWS_REGION"`, not `expr = "${AWS_REGION}"`.
 
 > The `${AWS_REGION}` form is the arg's string form rather than its typed value: `'2'` rather than `2`, and `''` for a false boolean or an unset arg (the bare name gives `False` / `None`).
-
-**Unset env vars.** An unset `${VAR}` is an empty string, so `expr = "${CI} == 'true'"` gives `False` when `CI` isn't set.
 
 See `args-reference.md` for the full per-task-type table.
 

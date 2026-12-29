@@ -4,7 +4,7 @@ These options are available on every task type (inline subtasks are more limited
 
 | Option | Task types |
 | --- | --- |
-| `executor` | `cmd`, `script`, `shell`, `expr` (ignored on `sequence`, `parallel` and `switch`, so set it on their subtasks) |
+| `executor` | `cmd`, `script`, `shell`, `expr` (for a `sequence`, `parallel` or `switch`, set it on the subtasks) |
 | `capture_stdout` | all except `sequence` and `parallel` (or a `ref` or `switch` that runs one) |
 | `ignore_fail` | all except `switch` (`ref`: `true`/`false` only) |
 | `use_exec` | `cmd`, `script`, `expr` |

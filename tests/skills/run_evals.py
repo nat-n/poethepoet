@@ -200,10 +200,6 @@ def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
     The window reaches back over preceding lines because the label is commonly
     above the code, not on the same line (see ``_COUNTER_EXAMPLE_LOOKBACK``).
 
-    A matched line that mentions poe's internal ``__env.VAR`` reference (e.g.
-    ``expr = "'${STAGE}'"  →  __env.STAGE``) is demonstrating that the form is
-    broken, so it counts as labelled too.
-
     Conservative: a single un-labelled occurrence means False (recommendation).
 
     *search* is a literal string (a leading newline is ignored) or a compiled
@@ -221,9 +217,7 @@ def _is_labeled_counter_example(text: str, search: str | re.Pattern) -> bool:
         window = "\n".join(
             lines[max(0, line_no - _COUNTER_EXAMPLE_LOOKBACK) : line_no + 1]
         ).lower()
-        if any(marker in window for marker in _COUNTER_EXAMPLE_MARKERS):
-            continue
-        if "__env." not in lines[line_no]:
+        if not any(marker in window for marker in _COUNTER_EXAMPLE_MARKERS):
             return False
     return bool(positions)
 
@@ -306,16 +300,9 @@ def _check(text: str, expectation: str) -> dict[str, Any]:
         ("defines a types task", _task_defined("types")),
         ("defines a format task", _task_defined("format")),
         ("defines a check task", _task_defined("check")),
-        # Negative heuristics — pass when the forbidden pattern is NOT present.
-        # The leading "\n" requires the pattern to be on its own line (typical
-        # of an agent's recommended TOML block) so inline prose discussions of
-        # the wrong form (e.g. "don't write `expr = \"'${STAGE}'\"`")
-        # don't false-fail correct responses.
-        #
-        # Eval 6: check explicit examples; prose-only explanations need manual
-        # review. Do not recommend wrapping ${VAR} in quotes inside an expr.
+        # Eval 6: check that the unquoted form is shown. Prose-only explanations
+        # need manual review.
         ("without extra quoting", re.compile(r"""expr\s*=\s*(["'])\$\{STAGE\}\1""")),
-        ("does not recommend wrapping", "\nexpr = \"'${STAGE}'\"", "negate"),
         # Eval 7: control expr should use the bare arg name (typed value), not
         # the ${...} env-string form, and args must not be on a [[...switch]]
         # case table (which ends at the next table header or code fence).

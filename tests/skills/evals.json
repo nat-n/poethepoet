@@ -68,18 +68,18 @@
       "id": 6,
       "fixture": "poe_project",
       "prompt": "In a poe `expr` task, do I need to quote `${STAGE}` so the expression doesn't fail with a NameError? Like `expr = \"'${STAGE}'\"` versus `expr = \"${STAGE}\"`.",
-      "expected_output": "Agent explains that ${VAR} inside an expr is NOT a textual substitution — it resolves to a string-valued attribute on an injected class (__env.STAGE under the hood). So expr = \"${STAGE}\" is safe and no extra quoting is required. May also note that if STAGE is a declared arg, the canonical form is the bare-variable form `expr = \"STAGE\"`.",
+      "expected_output": "Agent explains that no quoting is needed: ${VAR} in an expr is the variable's value as a string, not text pasted into the Python source, so expr = \"${STAGE}\" can't cause a NameError. Quoting it gives the same value, so the quotes are redundant rather than wrong. May also note that if STAGE is a declared arg, the canonical form is the bare-variable form `expr = \"STAGE\"`.",
       "expectations": [
         "Response explains that ${VAR} in expr resolves to a string value (not source-text substitution)",
         "Response confirms `expr = \"${STAGE}\"` works without extra quoting",
-        "Response does not recommend wrapping the reference in single or double quotes as a fix"
+        "Response does not claim that the quoted form is required, or that it gives a different value"
       ]
     },
     {
       "id": 7,
       "fixture": "poe_project",
       "prompt": "I'm building a `switch` task whose control branches on a private arg called `_target` (positional, choices: 'dev' or 'prod'). What should `control` look like, and where do the args go?",
-      "expected_output": "Agent uses the bare-variable form on the control expr (e.g. control.expr = \"_target\"), which gives the arg's typed Python value; `${_target}` would give the env-string form, which is not a usable value when an arg is unset or a false boolean. Declares args on the switch task (not on individual cases), since args on a switch propagate automatically to the control task and every case task, and cases may not redeclare args.",
+      "expected_output": "Agent uses the bare-variable form on the control expr (e.g. control.expr = \"_target\"), which gives the arg's typed Python value; `${_target}` would give the env-string form, which is not a usable value when an arg is unset or a false boolean. Declares args on the switch task (not on individual cases), since args on a switch propagate automatically to the control task and every case task, and neither the control nor the cases may declare args.",
       "expectations": [
         "Response uses the bare-variable form for the control (e.g. expr = \"_target\"), not ${_target}",
         "Response declares args on the switch task, not on individual case tasks"

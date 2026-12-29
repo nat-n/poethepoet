@@ -194,7 +194,7 @@ def _check_python_content(spec: Any, inherited_args: set[str] = frozenset()) -> 
             allowed_vars={"sys", "os", "environ", "_dry_run"},
         )
     elif task_key == "expr":
-        source, _ = spec.task_type._substitute_env_vars(spec.content.strip(), {})
+        source, *_ = spec.task_type._substitute_env_vars(spec.content.strip(), {})
         resolve_expression(
             source=source,
             arguments=arg_names,
@@ -260,8 +260,9 @@ def _validate_snippet(content: str, project_dir: Path) -> None:
             id="script-unknown-name",
         ),
         pytest.param('expr = "_dry_run"', "_dry_run", id="expr-has-no-dry-run"),
+        pytest.param('expr = "${UNSET:-some text}"', None, id="env-fallback-is-text"),
         pytest.param(
-            'expr = "${UNSET:-missing_var}"', "missing_var", id="env-fallback"
+            'expr = "${UNSET} or missing_var"', "missing_var", id="unknown-fallback"
         ),
     ],
 )
