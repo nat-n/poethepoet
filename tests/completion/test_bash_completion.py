@@ -218,3 +218,25 @@ echo "${{COMPREPLY[@]}}"
         assert result.returncode == 0, f"Bash error: {result.stderr}"
         # Should list tasks
         assert "flavor-picker" in result.stdout
+
+    def test_custom_command_name(self, run_poe_main, tmp_path):
+        script_file = tmp_path / "completion.bash"
+        script_file.write_text(run_poe_main("_bash_completion", "mypoe").stdout)
+
+        test_script = f"""
+source "{script_file}"
+mypoe() {{ echo "called mypoe $1"; }}
+COMP_WORDS=(mypoe "")
+COMP_CWORD=1
+complete -p mypoe
+_mypoe_complete
+echo "${{COMPREPLY[@]}}"
+"""
+        result = subprocess.run(
+            ["bash", "-c", test_script],
+            capture_output=True,
+            text=True,
+        )
+        assert result.stdout == (
+            "complete -F _mypoe_complete mypoe\ncalled mypoe _list_tasks\n"
+        )

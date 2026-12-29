@@ -14,6 +14,14 @@ import subprocess
 import pytest
 
 
+def test_custom_command_name(run_poe_main):
+    script = run_poe_main("_zsh_completion", "mypoe").stdout
+    assert script.startswith("#compdef mypoe\n")
+    assert "$(mypoe _zsh_describe_tasks" in script
+    assert "$(mypoe _describe_task_args" in script
+    assert "$(poe " not in script
+
+
 @pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not available")
 class TestZshCompletionE2E:
     """End-to-end tests for zsh completion behavior."""
@@ -491,6 +499,7 @@ class TestZshCompletionE2E:
         specs_text = "\n".join(result.arguments_specs)
         # --mode should NOT appear (already used)
         # --other should appear (not yet used)
+        assert "--mode" not in specs_text
         assert "--other" in specs_text
 
     def test_option_value_completion_with_choices(self, zsh_harness, completion_script):
@@ -685,6 +694,96 @@ class TestZshCompletionE2E:
         assert result.arguments_called
         specs_text = "\n".join(result.arguments_specs)
         assert "_files" in specs_text
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not available")
+class TestZshCompletionResults:
+    """
+    Check what a command line completes to with the cursor at the end of it.
+    """
+
+    @pytest.fixture
+    def complete(self, run_poe_main, zsh_harness):
+        script = run_poe_main("_zsh_completion").stdout
+
+        def complete(command):
+            words = command.split(" ")
+            return zsh_harness(
+                script,
+                words=words,
+                current=len(words),
+                mock_poe_output={
+                    "_zsh_describe_tasks": "greet:Greet someone",
+                    "_describe_task_args": (
+                        "--greeting,-g\tstring\tThe greeting\t_\n"
+                        "--flavor,-f\tstring\tFlavor\tvanilla chocolate\n"
+                        "--upper,-u\tboolean\tUpper\t_\n"
+                        "--quiet\tboolean\tQuiet\t_\n"
+                        "size\tpositional\tSize\tsmall large\n"
+                        "file\tpositional\tFile\t_"
+                    ),
+                },
+            )
+
+        return complete
+
+    def test_argument_specs(self, complete):
+        assert complete("poe greet ").arguments_specs == [
+            "-s",
+            "(--greeting -g)--greeting=[The greeting]:value:()",
+            "(--greeting -g)-g=[The greeting]:value:()",
+            "(--flavor -f)--flavor=[Flavor]:value:(vanilla chocolate)",
+            "(--flavor -f)-f=[Flavor]:value:(vanilla chocolate)",
+            "(--upper -u)--upper[Upper]",
+            "(--upper -u)-u[Upper]",
+            "--quiet[Quiet]",
+            ":size -- Size:(small large)",
+            ":file -- File:_files",
+            "*:file:_files",
+        ]
+
+    @pytest.mark.parametrize(
+        "command",
+        ["poe greet -g hi ", "poe greet --greeting hi ", "poe greet --greeting=hi "],
+    )
+    def test_used_options_are_not_offered_again(self, complete, command):
+        specs = "\n".join(complete(command).arguments_specs)
+        assert "--flavor" in specs
+        assert "greeting" not in specs
+
+    @pytest.mark.parametrize(
+        ("command", "expected_call"),
+        [
+            ("poe ", "_zsh_describe_tasks"),
+            ("poe --directory=/some/path ", "_zsh_describe_tasks /some/path"),
+            ("poe greet ", "_describe_task_args greet"),
+            ("poe -C /some/path greet ", "_describe_task_args greet /some/path"),
+            ("poe -e simple greet ", "_describe_task_args greet"),
+        ],
+    )
+    def test_poe_calls(self, complete, command, expected_call):
+        assert set(complete(command).poe_calls) == {expected_call}
+
+    @pytest.mark.parametrize(
+        "command", ["poe -C ", "poe --directory ", "poe greet -- "]
+    )
+    def test_only_files_are_offered(self, complete, command):
+        result = complete(command)
+        assert result.files_called
+        assert not result.arguments_called
+
+    def test_global_option_specs(self, complete):
+        specs = complete("poe -").arguments_specs
+        options = {spec.partition("[")[0] for spec in specs}
+        assert {
+            "(--ansi --no-ansi)--ansi",
+            "(--ansi --no-ansi)--no-ansi",
+            "(--directory -C)--directory=",
+            "(--directory -C)-C=",
+            "(--executor -e)--executor=",
+            "(--dry-run -d)-d",
+        } <= options
+        assert not any("--root" in option for option in options)
 
 
 @pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not available")

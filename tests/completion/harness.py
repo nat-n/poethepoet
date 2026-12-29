@@ -124,6 +124,13 @@ class ZshHarnessResult:
         return int(val) if val.isdigit() else 0
 
     @property
+    def poe_calls(self) -> list[str]:
+        """
+        The arguments of each call to poe.
+        """
+        return self._read_lines("poe_calls")
+
+    @property
     def stderr(self) -> str:
         """Captured stderr from zsh execution."""
         return self._read_file("stderr")
@@ -371,6 +378,7 @@ class ZshHarnessBuilder:
             "",
             "# Mock poe command",
             "function poe {",
+            '    echo "$*" >> "$_HARNESS_DIR/poe_calls"',
             '    local cmd="$1"',
             f'    {debug_prefix} poe called with: $*" >&2',
             '    case "$cmd" in',

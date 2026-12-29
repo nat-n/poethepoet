@@ -117,6 +117,60 @@ class TestBashCompletionBasic:
 
 
 @requires_bash
+class TestBashCompletionResults:
+    """
+    Check exactly what is offered for a command line with the cursor at the end of it.
+    """
+
+    @pytest.mark.parametrize(
+        ("command", "expected"),
+        [
+            # Each positional argument has its own choices
+            ("poe greet ", ["small", "large"]),
+            ("poe greet small ", ["red", "green"]),
+            ("poe greet small r", ["red"]),
+            # Option values aren't positional arguments
+            ("poe greet --greeting hi ", ["small", "large"]),
+            ("poe greet --greeting hi small ", ["red", "green"]),
+            ("poe greet --greeting=hi small ", ["red", "green"]),
+            ("poe greet --upper small ", ["red", "green"]),
+            # Option values aren't tasks
+            ("poe -e simple g", ["greet"]),
+            ("poe --executor-opt key=value g", ["greet"]),
+            ("poe -e simple greet s", ["small"]),
+            ("poe -e ", ["auto", "poetry", "simple", "uv", "virtualenv"]),
+            # Boolean options don't take a value, so offer the unused options
+            ("poe greet --upper ", ["--greeting", "-g", "--flavor", "-f"]),
+            ("poe greet -g hi -", ["--flavor", "-f", "--upper"]),
+            # Files are offered when there are no choices
+            ("poe greet --greeting ", ["file.txt"]),
+            ("poe greet small red ", ["file.txt"]),
+            ("poe greet -- ", ["file.txt"]),
+            ("poe -C ", ["file.txt"]),
+        ],
+    )
+    def test_compreply(self, run_poe_main, bash_harness, command, expected):
+        words = command.split(" ")
+        result = bash_harness(
+            run_poe_main("_bash_completion").stdout,
+            words=words,
+            current=len(words) - 1,
+            mock_poe_output={
+                "_list_tasks": "greet echo",
+                "_describe_task_args": (
+                    "--greeting,-g\tstring\tThe greeting\t_\n"
+                    "--flavor,-f\tstring\tFlavor\tvanilla chocolate\n"
+                    "--upper\tboolean\tUpper\t_\n"
+                    "size\tpositional\tSize\tsmall large\n"
+                    "color\tpositional\tColor\tred green"
+                ),
+            },
+            mock_files=["file.txt"],
+        )
+        assert result.compreply == expected
+
+
+@requires_bash
 class TestBashTaskCompletion:
     """Tests for task name completion."""
 
