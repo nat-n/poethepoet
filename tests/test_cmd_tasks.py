@@ -225,7 +225,6 @@ def test_cmd_task_with_unset_var_in_cwd_is_an_error(run_poe):
 def test_cmd_task_runs_in_project_root_by_default(run_poe, poe_project_path, projects):
     result = run_poe(
         "default_pwd",
-        project="cwd",
         cwd=poe_project_path.joinpath(
             "tests", "fixtures", "cwd_project", "subdir", "foo"
         ),
@@ -235,10 +234,9 @@ def test_cmd_task_runs_in_project_root_by_default(run_poe, poe_project_path, pro
     assert result.stderr == ""
 
 
-def test_cmd_task_with_cwd_option_pwd(run_poe_subproc, poe_project_path):
-    result = run_poe_subproc(
+def test_cmd_task_with_cwd_option_pwd(run_poe, poe_project_path):
+    result = run_poe(
         "cwd_poe_pwd",
-        project="cwd",
         cwd=poe_project_path.joinpath(
             "tests", "fixtures", "cwd_project", "subdir", "foo"
         ),
@@ -254,17 +252,14 @@ def test_cmd_task_with_cwd_option_pwd(run_poe_subproc, poe_project_path):
     [("POE_PWD",), ("POE_CWD",), ("POE_PWD", "POE_CWD")],
     ids=["pwd", "cwd", "both"],
 )
-def test_cmd_task_with_cwd_option_pwd_override(
-    run_poe_subproc, poe_project_path, preset_vars
-):
+def test_cmd_task_with_cwd_option_pwd_override(run_poe, poe_project_path, preset_vars):
     """
     A POE_PWD inherited from the environment, e.g. from an outer poe process, is
     kept, as is its legacy alias POE_CWD
     """
     path_parts = ["tests", "fixtures", "cwd_project", "subdir", "bar"]
-    result = run_poe_subproc(
+    result = run_poe(
         "cwd_poe_pwd",
-        project="cwd",
         env={
             var_name: str(poe_project_path.joinpath(*path_parts))
             for var_name in preset_vars
@@ -340,14 +335,8 @@ def test_cmd_task_with_with_glob_arg_and_cwd(run_poe, poe_project_path, is_windo
     assert result.stderr == ""
 
 
-def test_cmd_with_capture_stdout(run_poe_subproc, projects, poe_project_path):
-    result = run_poe_subproc(
-        "-C",
-        str(projects["cmds"]),
-        "meeseeks",
-        project="cmds",
-        cwd=poe_project_path,
-    )
+def test_cmd_with_capture_stdout(run_poe, projects, tmp_path):
+    result = run_poe("-C", str(projects["cmds"]), "meeseeks", cwd=tmp_path)
     assert (
         result.capture
         == """Poe <= poe_test_echo 'I'"'"'m Mr. Meeseeks! Look at me!'\n"""
@@ -355,12 +344,8 @@ def test_cmd_with_capture_stdout(run_poe_subproc, projects, poe_project_path):
     assert result.stdout == ""
     assert result.stderr == ""
 
-    output_path = Path("message.txt")
-    try:
-        with output_path.open("r") as output_file:
-            assert output_file.read() == "I'm Mr. Meeseeks! Look at me!\n"
-    finally:
-        output_path.unlink()
+    output_path = tmp_path / "message.txt"
+    assert output_path.read_text() == "I'm Mr. Meeseeks! Look at me!\n"
 
 
 CAPTURE_PROJECT = """

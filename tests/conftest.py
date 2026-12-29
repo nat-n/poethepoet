@@ -166,6 +166,17 @@ def build_poe_test_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     return base_env
 
 
+def resolve_project_path(
+    projects: Mapping[str, Path], project: str | None, cwd: Path | str | None
+) -> Path | str:
+    """
+    Get the directory to run poe from, which a test gives as either the name of a
+    fixture project or a path. Defaults to the example project.
+    """
+    assert project is None or cwd is None, "Provide either project or cwd, not both"
+    return projects[project or "example"] if cwd is None else cwd
+
+
 @contextmanager
 def patched_environ(env: Mapping[str, str]):
     """
@@ -292,8 +303,7 @@ def run_poe_subproc(run_poe_subproc_handle, projects):
         project: str | None = None,
         timeout: int = 30,
     ) -> PoeTestRunResult:
-        if cwd is None:
-            cwd = str(projects.get(project, projects["example"]))
+        cwd = str(resolve_project_path(projects, project, cwd))
 
         handle = run_poe_subproc_handle(*run_args, cwd=cwd, env=env)
         return handle.result(timeout=timeout)
@@ -301,18 +311,27 @@ def run_poe_subproc(run_poe_subproc_handle, projects):
     return run_poe_subproc
 
 
+def _refuse_exec(*args, **kwargs):
+    raise RuntimeError(
+        "A use_exec task would replace the test process, use run_poe_subproc instead"
+    )
+
+
 @pytest.fixture
-def run_poe(capfd, projects):
+def run_poe(capfd, projects, monkeypatch):
+    # Otherwise the remaining tests wouldn't run, without pytest reporting any problem
+    monkeypatch.setattr(os, "execvpe", _refuse_exec)
+
     def run_poe(
         *run_args: str,
-        cwd: Path | str = projects["example"],
+        cwd: Path | str | None = None,
         config: Mapping[str, Any] | None = None,
         project: str | None = None,
         config_name=None,
         program_name="poe",
         env: Mapping[str, str] | None = None,
     ) -> PoeTestRunResult:
-        cwd = projects.get(project, cwd)
+        cwd = resolve_project_path(projects, project, cwd)
         output_capture = StringIO()
         run_env = build_poe_test_env(env)
         with patched_environ(run_env):
@@ -340,27 +359,26 @@ def run_poe(capfd, projects):
 
 
 @pytest.fixture
-def run_poe_main(capsys, projects):
+def run_poe_main(capsys, monkeypatch, projects):
     def run_poe_main(
         *cli_args: str,
-        cwd: Path | str = projects["example"],
+        cwd: Path | str | None = None,
         project: str | None = None,
     ) -> PoeTestRunResult:
-        cwd = projects.get(project, cwd)
+        cwd = resolve_project_path(projects, project, cwd)
         from poethepoet import main
 
-        prev_cwd = os.getcwd()
-        os.chdir(cwd)
-        sys.argv = ("poe", *cli_args)
-        try:
-            main()
-            result = PoeTestRunResult(cli_args, 0, Path(cwd), "", *capsys.readouterr())
-        except SystemExit as error:
-            result = PoeTestRunResult(
-                cli_args, error.args[0], Path(cwd), "", *capsys.readouterr()
-            )
-        finally:
-            os.chdir(prev_cwd)
+        with monkeypatch.context() as patch:
+            patch.chdir(cwd)
+            patch.setattr(sys, "argv", ["poe", *cli_args])
+            try:
+                main()
+                exit_code = 0
+            except SystemExit as error:
+                exit_code = error.args[0]
+        result = PoeTestRunResult(
+            cli_args, exit_code, Path(cwd), "", *capsys.readouterr()
+        )
         print(result)
         return result
 
