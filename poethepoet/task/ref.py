@@ -7,8 +7,6 @@ from ..exceptions import ConfigValidationError, ExecutionError
 from .base import PoeTask, TaskContext, parse_task_reference_name
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from ..config import PoeConfig
     from ..context import RunContext
     from ..env.task_env import TaskEnv
@@ -88,14 +86,6 @@ class RefTask(PoeTask):
                     f"{task_name_ref!r}"
                 )
 
-        def iter_task_references(self) -> Iterator[str]:
-            """
-            A ref task always runs the referenced task
-            """
-            yield from super().iter_task_references()
-            if task_name := parse_task_reference_name(self.content):
-                yield task_name
-
         def accepts_option(
             self,
             option_name: str,
@@ -109,7 +99,7 @@ class RefTask(PoeTask):
             if option_name == "capture_stdout":
                 _seen = _seen or set()
                 if id(self) in _seen:
-                    # Part of a ref cycle; let validation report it
+                    # Part of a ref cycle, which can't be captured either way
                     return True
                 _seen.add(id(self))
 

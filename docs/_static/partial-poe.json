@@ -2353,6 +2353,13 @@
       "$ref": "#/definitions/include_script",
       "description": "Load dynamically generated tasks from one or more python functions."
     },
+    "max_task_depth": {
+      "default": 100,
+      "description": "Set how deeply tasks may be nested within other tasks, e.g. via ref, sequence\nor switch tasks. This stops a task that runs itself from recursing forever.",
+      "maximum": 200,
+      "minimum": 1,
+      "type": "integer"
+    },
     "poetry_command": {
       "default": "poe",
       "description": "Change the name of the task poe registers with poetry when used as a\nplugin.",

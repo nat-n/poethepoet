@@ -21,6 +21,9 @@ The following options can be set for all tasks in a project directly under ``[to
 **shell_interpreter** : ``str`` | ``list[str]`` :ref:`📖<Change the default shell interpreter>`
   Change the default interpreter to use for executing :doc:`shell tasks<../tasks/task_types/shell>`.
 
+**max_task_depth** : ``int`` :ref:`📖<Recursive tasks>`
+  Set how deeply tasks may be nested within other tasks, e.g. via ref, sequence or switch tasks, from ``1`` to ``200``. The default is ``100``. This stops a task that runs itself from recursing forever.
+
 **poetry_command** : ``str`` :ref:`📖<Configuring the plugin>`
   Change the name of the task poe registers with poetry when used as a plugin.
 

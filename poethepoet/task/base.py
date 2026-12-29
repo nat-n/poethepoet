@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, NamedTuple
 
 from ..config.primitives import EmptyDict, EnvDefault, EnvfileOption
-from ..exceptions import ConfigValidationError, PoeException
+from ..exceptions import ConfigValidationError, ExecutionError, PoeException
 from ..executor.task_run import PoeTaskRun
 from ..io import PoeIO
 from ..options import PoeOptions
@@ -71,12 +71,10 @@ TaskDef = str | Mapping[str, Any] | Sequence[str | Mapping[str, Any]]
 
 class TaskSpecFactory:
     __cache: dict[str, PoeTask.TaskSpec]
-    __reference_cycles: dict[str, tuple[str, ...]] | None
     config: PoeConfig
 
     def __init__(self, config: PoeConfig):
         self.__cache = {}
-        self.__reference_cycles = None
         self.config = config
 
     def __contains__(self, other) -> bool:
@@ -171,57 +169,6 @@ class TaskSpecFactory:
 
     def __iter__(self):
         return iter(self.__cache.values())
-
-    def get_reference_cycle(self, task_name: str) -> tuple[str, ...] | None:
-        """
-        Return a cycle of task references that includes the named task, as a tuple of
-        task names starting with the given task, or None if no such cycle was found.
-
-        Every cycle in the config includes at least one task for which a cycle is
-        returned, so validating every task is sufficient to reject all cycles.
-        """
-        if self.__reference_cycles is None:
-            self.__reference_cycles = self._find_reference_cycles()
-        if (cycle := self.__reference_cycles.get(task_name)) is None:
-            return None
-        start_index = cycle.index(task_name)
-        return (*cycle[start_index:], *cycle[:start_index])
-
-    def _find_reference_cycles(self) -> dict[str, tuple[str, ...]]:
-        """
-        Depth first search of the graph of references between named tasks, to find
-        cycles of references which would otherwise recurse without limit at runtime.
-        Returns each task found to be part of a cycle, mapped to that cycle.
-        """
-        task_names = self.config.get_tasks()
-
-        def iter_references(task_name: str) -> Iterator[str]:
-            for reference in self.get(task_name).iter_task_references():
-                if reference in task_names:
-                    yield reference
-
-        cycles: dict[str, tuple[str, ...]] = {}
-        done: set[str] = set()
-        for root_name in task_names:
-            if root_name in done:
-                continue
-            path = [root_name]
-            stack = [iter_references(root_name)]
-            while stack:
-                for reference in stack[-1]:
-                    if reference in path:
-                        cycle = tuple(path[path.index(reference) :])
-                        for cycle_task_name in cycle:
-                            cycles.setdefault(cycle_task_name, cycle)
-                    elif reference not in done:
-                        path.append(reference)
-                        stack.append(iter_references(reference))
-                        break
-                else:
-                    stack.pop()
-                    done.add(path.pop())
-
-        return cycles
 
 
 class TaskContext(NamedTuple):
@@ -471,13 +418,6 @@ class PoeTask(metaclass=MetaPoeTask):
             try:
                 self._base_validations(config, task_specs)
                 self._task_validations(config, task_specs)
-                if not self.parent and (
-                    cycle := task_specs.get_reference_cycle(self.name)
-                ):
-                    raise ConfigValidationError(
-                        "Cyclic task reference detected: "
-                        f"{' -> '.join((*cycle, self.name))}"
-                    )
             except ConfigValidationError as error:
                 error.task_name = self.name
                 raise
@@ -500,7 +440,7 @@ class PoeTask(metaclass=MetaPoeTask):
 
             if self.options.deps:
                 for dep in self.options.deps:
-                    dep_task_name = dep.split(" ", 1)[0]
+                    dep_task_name = parse_task_reference_name(dep) or dep
                     if dep_task_name not in task_specs:
                         raise ConfigValidationError(
                             "'deps' option includes reference to unknown task: "
@@ -522,7 +462,7 @@ class PoeTask(metaclass=MetaPoeTask):
                             f"'uses' option includes invalid key: {key!r}"
                         )
 
-                    dep_task_name = dep.split(" ", 1)[0]
+                    dep_task_name = parse_task_reference_name(dep) or dep
                     if dep_task_name not in task_specs:
                         raise ConfigValidationError(
                             "'uses' options includes reference to unknown task: "
@@ -550,7 +490,7 @@ class PoeTask(metaclass=MetaPoeTask):
                 if isinstance(uses_env, str):
                     uses_env = (uses_env,)
                 for dep in uses_env:
-                    dep_task_name = dep.split(" ", 1)[0]
+                    dep_task_name = parse_task_reference_name(dep) or dep
                     if dep_task_name not in task_specs:
                         raise ConfigValidationError(
                             "'uses_env' option includes reference to unknown task: "
@@ -584,22 +524,6 @@ class PoeTask(metaclass=MetaPoeTask):
             """
             Perform validations on this TaskSpec that apply to a specific task type
             """
-
-        def iter_task_references(self) -> Iterator[str]:
-            """
-            Yield the names of the tasks that running this task always runs, via its
-            deps, uses, or uses_env options, or via its content. Subclasses that
-            reference other tasks or have subtasks extend this.
-            """
-            options = self.options
-            uses_env = options.get("uses_env", ())
-            for invocation in (
-                *(options.get("deps", None) or ()),
-                *(options.get("uses", None) or {}).values(),
-                *((uses_env,) if isinstance(uses_env, str) else uses_env),
-            ):
-                if task_name := parse_task_reference_name(invocation):
-                    yield task_name
 
         def accepts_option(
             self,
@@ -834,11 +758,43 @@ class PoeTask(metaclass=MetaPoeTask):
             self.ctx.io.print_debug(f" . Parsed args {named_arg_values!r}")
             self.ctx.io.print_debug(f" . Extra args  {extra_args!r}")
 
-        task_state = PoeTaskRun(self.name, partial(self._handle_run, context, task_env))
+        task_state = PoeTaskRun(
+            self.name,
+            partial(self._handle_run_within_max_depth, context, task_env),
+            named=self.spec.parent is None,
+        )
         context.register_async_task(task_state.asyncio_task)
         task_state.add_new_process_callback(context.register_subprocess)
 
         return task_state
+
+    async def _handle_run_within_max_depth(
+        self, context: RunContext, env: TaskEnv, task_state: PoeTaskRun
+    ):
+        """
+        Run this task, unless it is nested too deeply within other tasks, e.g. because
+        it runs itself, in which case it fails like a command would, with an error.
+        """
+        if task_state.depth > (max_depth := self.ctx.config.max_task_depth):
+            # Show the named tasks that led here, from the latest one to repeat
+            chain = task_state.lineage
+            if task_state.named:
+                chain = (*chain, self.name)
+            seen: set[str] = set()
+            start = len(chain)
+            while start and (name := chain[start - 1]) not in seen:
+                seen.add(name)
+                start -= 1
+            start = max(start - 1, 0)
+            self.ctx.ui.print_error(
+                ExecutionError(
+                    f"Tasks are nested deeper than the max_task_depth of {max_depth}"
+                    f": {'... -> ' if start else ''}{' -> '.join(chain[start:])}"
+                )
+            )
+            task_state.force_failure()
+            return
+        await self._handle_run(context, env, task_state)
 
     async def _handle_run(
         self, context: RunContext, env: TaskEnv, task_state: PoeTaskRun

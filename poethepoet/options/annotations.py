@@ -497,7 +497,10 @@ class PrimitiveType(TypeAnnotation):
         return self._annotation()
 
     def validate(self, path: tuple[str | int, ...], value: Any) -> Iterator[str]:
-        if not isinstance(value, self._annotation):
+        # bool is a subclass of int, but true isn't a valid number in config
+        if not isinstance(value, self._annotation) or (
+            isinstance(value, bool) and self._annotation is not bool
+        ):
             yield (
                 f"Option {self._format_path(path)!r} must have a value of type: {self}"
             )

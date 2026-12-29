@@ -312,6 +312,12 @@ class ProjectConfig(ConfigPartition):
         Load dynamically generated tasks from one or more python functions.
         """
 
+        max_task_depth: Annotated[int, Metadata(minimum=1, maximum=200)] = 100
+        """
+        Set how deeply tasks may be nested within other tasks, e.g. via ref, sequence
+        or switch tasks. This stops a task that runs itself from recursing forever.
+        """
+
         poetry_command: str = "poe"
         """
         Change the name of the task poe registers with poetry when used as a

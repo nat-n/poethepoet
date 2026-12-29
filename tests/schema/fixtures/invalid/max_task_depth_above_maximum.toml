@@ -1,0 +1,6 @@
+# expected_error: is above maximum 200
+[tool.poe]
+max_task_depth = 201
+
+[tool.poe.tasks.a]
+cmd = "echo a"

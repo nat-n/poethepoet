@@ -481,8 +481,26 @@ def test_uses_env_via_switch_with_sequence_case_rejected(temp_pyproject, run_poe
             """,
             "a -> a",
         ),
+        (
+            """
+            [tool.poe.tasks.a]
+            cmd = "poe_test_echo a"
+            uses_env = "b"
+
+            [tool.poe.tasks.b]
+            cmd = "poe_test_echo b"
+            uses_env = "a"
+            """,
+            "a -> b -> a",
+        ),
     ],
-    ids=["two_tasks", "self_dependency", "via_uses_and_args", "changing_args"],
+    ids=[
+        "two_tasks",
+        "self_dependency",
+        "via_uses_and_args",
+        "changing_args",
+        "via_uses_env",
+    ],
 )
 def test_cyclic_deps_are_rejected(
     temp_pyproject, run_poe, tasks_config, expected_cycle
@@ -491,8 +509,7 @@ def test_cyclic_deps_are_rejected(
     result = run_poe("a", cwd=project_path)
     assert result.code == 1
     assert (
-        "Error: Invalid task 'a'\n"
-        f"     | Cyclic task reference detected: {expected_cycle}\n"
+        f"Error: Cyclic task dependency detected: {expected_cycle}\n"
     ) in result.capture
     assert result.stdout == ""
 
@@ -519,10 +536,9 @@ def test_cyclic_deps_error_excludes_tasks_leading_into_the_cycle(
         """)
     result = run_poe("start", cwd=project_path)
     assert result.code == 1
-    assert (
-        "Error: Invalid task 'a'\n"
-        "     | Cyclic task reference detected: a -> b -> c -> a\n"
-    ) in result.capture
+    assert "Error: Cyclic task dependency detected: a -> b -> c -> a\n" in (
+        result.capture
+    )
     assert result.stdout == ""
 
 
@@ -806,212 +822,3 @@ def test_uses_env_output_is_expanded_for_each_consumer(run_poe, env_precedence_p
     ]
     assert result.capture.count("Poe <= poe_test_echo_lines") == 1
     assert result.stderr == ""
-
-
-@pytest.mark.parametrize(
-    ("tasks_config", "expected_cycle"),
-    [
-        (
-            """
-            [tool.poe.tasks.a]
-            ref = "a"
-            """,
-            "a -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            ref = "b --flag"
-
-            [tool.poe.tasks.b]
-            ref = "a"
-            args = [{ name = "flag", type = "boolean" }]
-            """,
-            "a -> b -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            sequence = ["echo_x", "a"]
-
-            [tool.poe.tasks.echo_x]
-            cmd = "poe_test_echo x"
-            """,
-            "a -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            sequence = ["b"]
-
-            [tool.poe.tasks.b]
-            ref = "a"
-            """,
-            "a -> b -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            parallel = ["b"]
-
-            [tool.poe.tasks.b]
-            sequence = ["a"]
-            """,
-            "a -> b -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            sequence = [{ cmd = "poe_test_echo x" }, [{ ref = "b" }]]
-
-            [tool.poe.tasks.b]
-            parallel = ["a"]
-            """,
-            "a -> b -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            cmd = "poe_test_echo a"
-            deps = ["b"]
-
-            [tool.poe.tasks.b]
-            sequence = ["a"]
-            """,
-            "a -> b -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            sequence = ["b"]
-
-            [tool.poe.tasks.b]
-            cmd = "poe_test_echo b"
-            deps = ["a"]
-            """,
-            "a -> b -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            cmd = "poe_test_echo ${X}"
-            uses = { X = "b" }
-
-            [tool.poe.tasks.b]
-            ref = "a"
-            """,
-            "a -> b -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            cmd = "poe_test_echo a"
-            uses_env = "b"
-
-            [tool.poe.tasks.b]
-            ref = "a"
-            """,
-            "a -> b -> a",
-        ),
-        (
-            """
-            [tool.poe.tasks.a]
-            control.expr = "1"
-            deps = ["b"]
-
-            [[tool.poe.tasks.a.switch]]
-            case = "1"
-            cmd = "poe_test_echo 1"
-
-            [tool.poe.tasks.b]
-            ref = "a"
-            """,
-            "a -> b -> a",
-        ),
-    ],
-    ids=[
-        "ref_self",
-        "ref_pair",
-        "sequence_self",
-        "sequence_via_ref",
-        "parallel_via_sequence",
-        "inline_ref_in_nested_parallel",
-        "deps_via_sequence",
-        "sequence_via_deps",
-        "uses_via_ref",
-        "uses_env_via_ref",
-        "switch_deps_via_ref",
-    ],
-)
-def test_cyclic_task_references_are_rejected(
-    temp_pyproject, run_poe, tasks_config, expected_cycle
-):
-    """
-    Cycles through ref, sequence, and parallel tasks, alone or mixed with deps, uses
-    and uses_env, are rejected at config validation. Poe is run without a task, which
-    still validates every task, so that a regression can't recurse without limit.
-    """
-    project_path = temp_pyproject(tasks_config)
-    result = run_poe(cwd=project_path)
-    assert result.code == 1
-    assert (
-        "Error: Invalid task 'a'\n"
-        f"     | Cyclic task reference detected: {expected_cycle}\n"
-    ) in result.capture
-
-
-def test_cycle_is_rejected_when_running_another_task(temp_pyproject, run_poe):
-    """
-    Every task is validated on every run, so a cycle is reported even when the task
-    run isn't part of it, and nothing is run
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.ok]
-        cmd = "poe_test_echo ok"
-
-        [tool.poe.tasks.loop]
-        sequence = ["ok", "loop"]
-        """)
-    result = run_poe("ok", cwd=project_path)
-    assert result.code == 1
-    assert (
-        "Error: Invalid task 'loop'\n"
-        "     | Cyclic task reference detected: loop -> loop\n"
-    ) in result.capture
-    assert result.stdout == ""
-
-
-def test_task_repeated_in_sequence_is_not_a_cycle(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.a]
-        sequence = ["b", "c", "b"]
-
-        [tool.poe.tasks.b]
-        cmd = "poe_test_echo b"
-
-        [tool.poe.tasks.c]
-        ref = "b"
-        """)
-    result = run_poe("a", cwd=project_path)
-    assert result.code == 0, result.capture
-    assert result.stdout == "b\nb\nb\n"
-
-
-def test_switch_case_referencing_another_task_is_not_a_cycle(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.a]
-        control.expr = "1"
-
-        [[tool.poe.tasks.a.switch]]
-        case = "1"
-        ref = "b"
-
-        [tool.poe.tasks.b]
-        sequence = ["c", "c"]
-
-        [tool.poe.tasks.c]
-        cmd = "poe_test_echo c"
-        """)
-    result = run_poe("a", cwd=project_path)
-    assert result.code == 0, result.capture
-    assert result.stdout == "c\nc\n"
