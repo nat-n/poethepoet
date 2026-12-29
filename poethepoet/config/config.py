@@ -175,8 +175,8 @@ class PoeConfig:
         return self._project_config.options.default_array_item_task_type
 
     @property
-    def max_task_depth(self) -> int:
-        return self._project_config.options.max_task_depth
+    def max_recursion(self) -> int:
+        return self._project_config.options.max_recursion
 
     @property
     def shell_interpreter(self) -> tuple[str, ...]:

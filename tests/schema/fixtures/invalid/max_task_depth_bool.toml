@@ -1,6 +1,0 @@
-# expected_error: Option 'max_task_depth' must have a value of type: int
-[tool.poe]
-max_task_depth = true
-
-[tool.poe.tasks.a]
-cmd = "echo a"

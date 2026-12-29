@@ -130,33 +130,36 @@ async def test_return_code_reports_the_child_that_failed_first_in_time(
 
 
 @pytest.mark.asyncio
-async def test_set_parent_extends_depth_and_lineage_of_named_task_runs():
-    root = PoeTaskRun("root")
-    inline = PoeTaskRun("root[0]", named=False)
-    leaf = PoeTaskRun("leaf")
+async def test_set_parent_counts_recursions_of_named_task_runs():
+    root = PoeTaskRun("a")
+    inline = PoeTaskRun("a[0]", named=False)
+    middle = PoeTaskRun("b")
+    leaf = PoeTaskRun("a")
     await root.add_child(inline)
-    await inline.add_child(leaf)
-    assert (root.depth, root.lineage) == (0, ())
-    assert (inline.depth, inline.lineage) == (1, ("root",))
-    assert (leaf.depth, leaf.lineage) == (2, ("root",))
+    await inline.add_child(middle)
+    await middle.add_child(leaf)
+    assert root.recursions == {}
+    assert inline.recursions == {"a": 1}
+    assert middle.recursions == {"a": 1}
+    assert leaf.recursions == {"a": 1, "b": 1}
 
 
 @pytest.mark.asyncio
-async def test_lineage_is_set_before_child_task_starts():
+async def test_recursions_are_set_before_child_task_starts():
     """
-    A task run's task checks its depth as it starts, which relies on its parent being
-    set as soon as it is created, before yielding to the event loop
+    A task run's task checks its recursions as it starts, which relies on its parent
+    being set as soon as it is created, before yielding to the event loop
     """
     seen_at_start = []
 
-    async def record_depth(task_run: PoeTaskRun):
-        seen_at_start.append((task_run.depth, task_run.lineage))
+    async def record_recursions(task_run: PoeTaskRun):
+        seen_at_start.append(dict(task_run.recursions))
 
     parent = PoeTaskRun("parent")
-    await parent.add_child(PoeTaskRun("child", record_depth))
+    await parent.add_child(PoeTaskRun("child", record_recursions))
     await parent.finalize()
     await parent.wait()
-    assert seen_at_start == [(1, ("parent",))]
+    assert seen_at_start == [{"parent": 1}]
 
 
 @pytest.mark.asyncio

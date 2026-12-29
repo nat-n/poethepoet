@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         Callable,
         Collection,
         Coroutine,
+        Mapping,
     )
 
     from .base import PoeProcess
@@ -67,17 +68,6 @@ class PoeTaskRun:
     _ignore_failure_codes: Collection[int] = ()
     _waiting: asyncio.Future | None = None
 
-    depth: int = 0
-    """
-    The number of task runs that this one runs within
-    """
-
-    lineage: tuple[str, ...] = ()
-    """
-    The names of the named tasks that this task run runs within, outermost first,
-    excluding inline subtasks
-    """
-
     def __init__(
         self,
         name: str,
@@ -86,6 +76,9 @@ class PoeTaskRun:
     ):
         self.name = name
         self.named = named
+        # For each named task (not an inline subtask) that this task run runs within,
+        # how many times it does
+        self.recursions: Mapping[str, int] = {}
         self.asyncio_task = asyncio.create_task(
             task_callable(self), name=f"PoeTaskRun:{self.name}"
         )
@@ -117,12 +110,16 @@ class PoeTaskRun:
         """
         Register the task run that this one runs within. This must happen before this
         task run's task starts, i.e. without yielding to the event loop after it is
-        created, so that its depth and lineage are complete when the task starts.
+        created, so that its recursions are complete when the task starts.
         """
         self._parent = parent
-        self.depth = parent.depth + 1
-        self.lineage = (
-            (*parent.lineage, parent.name) if parent.named else parent.lineage
+        self.recursions = (
+            {
+                **parent.recursions,
+                parent.name: parent.recursions.get(parent.name, 0) + 1,
+            }
+            if parent.named
+            else parent.recursions
         )
 
     def get_child_index(self, child: PoeTaskRun) -> int:

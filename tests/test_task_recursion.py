@@ -1,17 +1,16 @@
 import pytest
 
-# Each case nests tasks without limit, so it runs in a subprocess with a timeout so
-# that the test suite can't hang if max_task_depth is ever not enforced. A small
-# max_task_depth keeps each case fast. The chain names the named tasks that led to the
-# limit, back to the latest one to repeat, so for example deps run by a ref are shown
-# within the ref.
+# Each case recursed forever before max_recursion, so it runs in a subprocess with a
+# timeout so that the test suite can't hang if recursion is ever not stopped. The
+# error names the first named task found running within itself. Deps run by a ref
+# run within the ref, so for example in the uses_via_ref case that's 'b'.
 RECURSIVE_CONFIGS = {
     "ref_self": (
         """
         [tool.poe.tasks.a]
         ref = "a"
         """,
-        "... -> a -> a",
+        "a",
     ),
     "ref_pair": (
         """
@@ -22,14 +21,14 @@ RECURSIVE_CONFIGS = {
         ref = "a"
         args = [{ name = "flag", type = "boolean" }]
         """,
-        "... -> a -> b -> a",
+        "a",
     ),
     "sequence_self": (
         """
         [tool.poe.tasks.a]
         sequence = ["a"]
         """,
-        "... -> a -> a",
+        "a",
     ),
     "sequence_via_ref": (
         """
@@ -39,7 +38,7 @@ RECURSIVE_CONFIGS = {
         [tool.poe.tasks.b]
         ref = "a"
         """,
-        "... -> a -> b -> a",
+        "a",
     ),
     "parallel_via_sequence": (
         """
@@ -49,7 +48,7 @@ RECURSIVE_CONFIGS = {
         [tool.poe.tasks.b]
         sequence = ["a"]
         """,
-        "... -> b -> a -> b",
+        "a",
     ),
     "switch_case": (
         """
@@ -57,7 +56,7 @@ RECURSIVE_CONFIGS = {
         control.expr = "1"
         switch = [{ case = "1", ref = "a" }]
         """,
-        "... -> a -> a",
+        "a",
     ),
     "deps_via_sequence": (
         """
@@ -68,7 +67,7 @@ RECURSIVE_CONFIGS = {
         [tool.poe.tasks.b]
         sequence = ["a"]
         """,
-        "... -> b -> b",
+        "b",
     ),
     "sequence_via_deps": (
         """
@@ -79,7 +78,7 @@ RECURSIVE_CONFIGS = {
         cmd = "poe_test_echo b"
         deps = ["a"]
         """,
-        "... -> a -> a",
+        "a",
     ),
     "uses_via_ref": (
         """
@@ -90,7 +89,7 @@ RECURSIVE_CONFIGS = {
         [tool.poe.tasks.b]
         ref = "a"
         """,
-        "... -> b -> b",
+        "b",
     ),
     "uses_env_via_ref": (
         """
@@ -101,41 +100,37 @@ RECURSIVE_CONFIGS = {
         [tool.poe.tasks.b]
         ref = "a"
         """,
-        "... -> b -> b",
+        "b",
     ),
     "inline_ref_in_nested_parallel": (
         """
         [tool.poe.tasks.a]
         sequence = [{ cmd = "poe_test_echo x" }, [{ ref = "a" }]]
         """,
-        "... -> a -> a",
+        "a",
     ),
 }
 
 
 @pytest.mark.parametrize(
-    ("tasks_config", "expected_chain"),
+    ("tasks_config", "recursive_task"),
     RECURSIVE_CONFIGS.values(),
     ids=RECURSIVE_CONFIGS.keys(),
 )
-def test_recursion_is_stopped_at_max_task_depth(
-    temp_pyproject, run_poe_subproc, tasks_config, expected_chain
+def test_task_running_within_itself_fails_by_default(
+    temp_pyproject, run_poe_subproc, tasks_config, recursive_task
 ):
-    project_path = temp_pyproject(f"""
-        [tool.poe]
-        max_task_depth = 5
-        {tasks_config}
-        """)
+    project_path = temp_pyproject(tasks_config)
     result = run_poe_subproc("a", cwd=str(project_path), timeout=60)
     assert result.code == 1, result.capture
     assert (
-        "Error: Tasks are nested deeper than the max_task_depth of 5: "
-        f"{expected_chain}\n"
+        f"Error: Task {recursive_task!r} runs within itself, which exceeds the "
+        "max_recursion of 0\n"
     ) in result.capture
     assert "Traceback" not in result.capture + result.stderr
 
 
-def test_max_task_depth_defaults_to_100(temp_pyproject, run_poe_subproc):
+def test_recursion_error_is_the_only_output_of_a_ref(temp_pyproject, run_poe_subproc):
     project_path = temp_pyproject("""
         [tool.poe.tasks.a]
         ref = "a"
@@ -143,47 +138,60 @@ def test_max_task_depth_defaults_to_100(temp_pyproject, run_poe_subproc):
     result = run_poe_subproc("a", cwd=str(project_path), timeout=60)
     assert result.code == 1, result.capture
     assert result.capture == (
-        "Error: Tasks are nested deeper than the max_task_depth of 100: ... -> a -> a\n"
+        "Error: Task 'a' runs within itself, which exceeds the max_recursion of 0\n"
     )
 
 
-def test_composite_task_reports_failure_after_max_task_depth_error(
+def test_composite_task_reports_failure_after_recursion_error(
     temp_pyproject, run_poe_subproc
 ):
     """
-    The task nested too deeply fails like a command would, so the tasks that
+    The task that runs within itself fails like a command would, so the tasks that
     contain it report the failure as usual, after its error
     """
     project_path = temp_pyproject("""
-        [tool.poe]
-        max_task_depth = 3
-
         [tool.poe.tasks.a]
         sequence = ["a"]
         """)
     result = run_poe_subproc("a", cwd=str(project_path), timeout=60)
     assert result.code == 1, result.capture
     assert result.capture.startswith(
-        "Error: Tasks are nested deeper than the max_task_depth of 3: ... -> a -> a\n"
+        "Error: Task 'a' runs within itself, which exceeds the max_recursion of 0\n"
         "Error: Sequence aborted after failed subtask 'a'\n"
     )
 
 
+def test_recursion_beyond_max_recursion_fails(temp_pyproject, run_poe_subproc):
+    project_path = temp_pyproject("""
+        [tool.poe]
+        max_recursion = 3
+
+        [tool.poe.tasks.a]
+        sequence = [{ cmd = "poe_test_echo round" }, "a"]
+        """)
+    result = run_poe_subproc("a", cwd=str(project_path), timeout=60)
+    assert result.code == 1, result.capture
+    assert result.stdout == "round\n" * 4
+    assert (
+        "Error: Task 'a' runs within itself, which exceeds the max_recursion of 3\n"
+    ) in result.capture
+
+
 @pytest.mark.parametrize(
-    ("rounds", "max_task_depth", "expected_code"),
-    [(3, 100, 0), (3, 9, 1)],
+    ("max_recursion", "expected_code"),
+    [(3, 0), (2, 1)],
     ids=["within_limit", "beyond_limit"],
 )
-def test_recursion_that_ends_runs_within_max_task_depth(
-    temp_pyproject, run_poe_subproc, rounds, max_task_depth, expected_code
+def test_recursion_that_ends_runs_within_max_recursion(
+    temp_pyproject, run_poe_subproc, max_recursion, expected_code
 ):
     """
-    A task may run itself until a switch selects another case. Each round nests
-    three task runs: the switch, its case, and the inline ref to the switch.
+    A task may run itself until a switch selects another case. Counting down from 3
+    runs the switch within itself 3 times.
     """
     project_path = temp_pyproject(f"""
         [tool.poe]
-        max_task_depth = {max_task_depth}
+        max_recursion = {max_recursion}
 
         [tool.poe.tasks.countdown]
         control.script = "counter:has_more"
@@ -198,7 +206,7 @@ def test_recursion_that_ends_runs_within_max_task_depth(
         [tool.poe.tasks._decrement]
         script = "counter:decrement"
         """)
-    (project_path / "counter").write_text(str(rounds))
+    (project_path / "counter").write_text("3")
     (project_path / "counter.py").write_text(
         "from pathlib import Path\n"
         "def has_more(): print(int(Path('counter').read_text()) > 0)\n"
@@ -208,7 +216,10 @@ def test_recursion_that_ends_runs_within_max_task_depth(
     result = run_poe_subproc("countdown", cwd=str(project_path), timeout=60)
     assert result.code == expected_code, result.capture
     if expected_code:
-        assert "nested deeper than the max_task_depth of 9" in result.capture
+        assert (
+            "Error: Task 'countdown' runs within itself, which exceeds the "
+            "max_recursion of 2\n"
+        ) in result.capture
     else:
         assert result.stdout.endswith("done\n")
         assert (project_path / "counter").read_text() == "0"
@@ -216,9 +227,6 @@ def test_recursion_that_ends_runs_within_max_task_depth(
 
 def test_task_repeated_in_sequence_is_not_recursion(temp_pyproject, run_poe):
     project_path = temp_pyproject("""
-        [tool.poe]
-        max_task_depth = 4
-
         [tool.poe.tasks.a]
         sequence = ["b", "c", "b"]
 
@@ -256,19 +264,18 @@ def test_switch_case_referencing_another_task_is_not_recursion(temp_pyproject, r
 @pytest.mark.parametrize(
     ("value", "expected_error"),
     [
-        ("0", "Option 'max_task_depth' value 0 is below minimum 1"),
-        ("201", "Option 'max_task_depth' value 201 is above maximum 200"),
-        ('"5"', "Option 'max_task_depth' must have a value of type: int"),
-        ("true", "Option 'max_task_depth' must have a value of type: int"),
+        ("-1", "Option 'max_recursion' value -1 is below minimum 0"),
+        ('"5"', "Option 'max_recursion' must have a value of type: int"),
+        ("true", "Option 'max_recursion' must have a value of type: int"),
     ],
-    ids=["zero", "too_large", "string", "bool"],
+    ids=["negative", "string", "bool"],
 )
-def test_invalid_max_task_depth_is_rejected(
+def test_invalid_max_recursion_is_rejected(
     temp_pyproject, run_poe, value, expected_error
 ):
     project_path = temp_pyproject(f"""
         [tool.poe]
-        max_task_depth = {value}
+        max_recursion = {value}
 
         [tool.poe.tasks.a]
         cmd = "poe_test_echo a"

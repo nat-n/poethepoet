@@ -2353,11 +2353,10 @@
       "$ref": "#/definitions/include_script",
       "description": "Load dynamically generated tasks from one or more python functions."
     },
-    "max_task_depth": {
-      "default": 100,
-      "description": "Set how deeply tasks may be nested within other tasks, e.g. via ref, sequence\nor switch tasks. This stops a task that runs itself from recursing forever.",
-      "maximum": 200,
-      "minimum": 1,
+    "max_recursion": {
+      "default": 0,
+      "description": "Set how many times a task may run within itself, directly or via other tasks.\nBy default a task that runs itself fails, rather than recursing forever.",
+      "minimum": 0,
       "type": "integer"
     },
     "poetry_command": {

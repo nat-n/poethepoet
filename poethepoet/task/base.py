@@ -760,7 +760,7 @@ class PoeTask(metaclass=MetaPoeTask):
 
         task_state = PoeTaskRun(
             self.name,
-            partial(self._handle_run_within_max_depth, context, task_env),
+            partial(self._handle_run_within_max_recursion, context, task_env),
             named=self.spec.parent is None,
         )
         context.register_async_task(task_state.asyncio_task)
@@ -768,28 +768,21 @@ class PoeTask(metaclass=MetaPoeTask):
 
         return task_state
 
-    async def _handle_run_within_max_depth(
+    async def _handle_run_within_max_recursion(
         self, context: RunContext, env: TaskEnv, task_state: PoeTaskRun
     ):
         """
-        Run this task, unless it is nested too deeply within other tasks, e.g. because
-        it runs itself, in which case it fails like a command would, with an error.
+        Run this task, unless it runs within itself more times than the max_recursion
+        global option allows, in which case it fails like a command would, with an
+        error.
         """
-        if task_state.depth > (max_depth := self.ctx.config.max_task_depth):
-            # Show the named tasks that led here, from the latest one to repeat
-            chain = task_state.lineage
-            if task_state.named:
-                chain = (*chain, self.name)
-            seen: set[str] = set()
-            start = len(chain)
-            while start and (name := chain[start - 1]) not in seen:
-                seen.add(name)
-                start -= 1
-            start = max(start - 1, 0)
+        if task_state.named and task_state.recursions.get(self.name, 0) > (
+            max_recursion := self.ctx.config.max_recursion
+        ):
             self.ctx.ui.print_error(
                 ExecutionError(
-                    f"Tasks are nested deeper than the max_task_depth of {max_depth}"
-                    f": {'... -> ' if start else ''}{' -> '.join(chain[start:])}"
+                    f"Task {self.name!r} runs within itself, which exceeds the "
+                    f"max_recursion of {max_recursion}"
                 )
             )
             task_state.force_failure()
