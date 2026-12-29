@@ -161,6 +161,7 @@ class PoeThePoet:
         try:
             await self.config.load(target_path=self.ui["project_root"])
             self.io.configure(baseline=self.config.verbosity)
+            self.config.validate_groups()
             for task_spec in self.task_specs.load_all():
                 task_spec.validate(self.config, self.task_specs)
         except PoeException as error:

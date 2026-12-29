@@ -1,0 +1,4 @@
+# expected_error: Option 'executor' is not supported by this task type
+[tool.poe.tasks.bad]
+parallel = [{ cmd = "echo hi" }]
+executor = "simple"

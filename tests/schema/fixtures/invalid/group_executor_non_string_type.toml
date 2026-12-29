@@ -1,0 +1,6 @@
+# expected_error: Invalid option 'groups.grp.executor': Option 'type' must have a value of type: str
+[tool.poe.groups.grp]
+executor = { type = [] }
+
+[tool.poe.groups.grp.tasks]
+grouped = "echo grouped"

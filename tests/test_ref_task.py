@@ -380,3 +380,25 @@ def test_ref_to_task_with_deps_fails_like_the_task_itself(
         assert result.stdout == "OK\n"
         if expected_error:
             assert expected_error in result.capture
+
+
+@pytest.mark.parametrize("executor", ['"simple"', "{}"], ids=["string", "empty_table"])
+def test_ref_rejects_executor(temp_pyproject, run_poe, executor):
+    """
+    A ref task may not set an executor, even an empty one
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.target]
+        cmd = "poe_test_echo target"
+
+        [tool.poe.tasks.r]
+        ref = "target"
+        executor = {executor}
+        """)
+    result = run_poe("r", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'r'\n"
+        "     | Option 'executor' cannot be set on a ref task\n"
+    ) in result.capture
+    assert result.stdout == ""

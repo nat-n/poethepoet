@@ -298,6 +298,369 @@ def test_global_executor_config_rejects_wrong_value_type(temp_pyproject, run_poe
     assert result.stdout == ""
 
 
+def test_global_executor_config_rejects_non_string_type(temp_pyproject, run_poe):
+    """
+    A project executor type that isn't a string is reported, rather than crashing
+    """
+    project_path = temp_pyproject("""
+            [tool.poe]
+            executor = { type = ["simple"] }
+
+            [tool.poe.tasks]
+            greet = "poe_test_echo hi"
+        """)
+    result = run_poe("greet", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid global option 'executor.type'\n"
+        "     | Option 'type' must have a value of type: str\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("project_executor", "task_def", "expected_error"),
+    [
+        pytest.param(
+            '"simple"',
+            'executor = { type = "nope" }',
+            "Unknown executor type: 'nope'",
+            id="unknown_type",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = "nope"',
+            "Unknown executor type: 'nope'",
+            id="unknown_type_string",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { type = "auto", location = "venv" }',
+            "Unexpected keys for executor config: {'location'}",
+            id="auto_with_options",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { type = ["simple"] }',
+            "Option 'type' must have a value of type: str",
+            id="non_string_type",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = ""',
+            "Unknown executor type: ''",
+            id="empty_type_string",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { type = "virtualenv", bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="unknown_option",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { type = "virtualenv", location = true }',
+            "Option 'location' must have a value of type",
+            id="wrong_value_type",
+        ),
+        pytest.param(
+            '"simple"',
+            'executor = { bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="untyped_unknown_option",
+        ),
+        pytest.param(
+            '"auto"',
+            'executor = { isolated = "yes" }',
+            "Option 'isolated' must have a value of type: bool",
+            id="untyped_wrong_value_type",
+        ),
+    ],
+)
+def test_task_executor_config_is_validated_when_running_another_task(
+    temp_pyproject, run_poe, project_executor, task_def, expected_error
+):
+    """
+    An invalid executor config on a task is reported whichever task is run
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe]
+        executor = {project_executor}
+
+        [tool.poe.tasks.ok]
+        cmd = "poe_test_echo ok"
+        executor = "simple"
+
+        [tool.poe.tasks.bad]
+        cmd = "poe_test_echo bad"
+        {task_def}
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert (
+        f"Error: Invalid task 'bad'\n     | Invalid option 'executor': {expected_error}"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+def test_inline_subtask_executor_config_is_validated_when_running_another_task(
+    temp_pyproject, run_poe
+):
+    """
+    An invalid executor config on an inline subtask is reported whichever task is
+    run
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks]
+        ok = "poe_test_echo ok"
+        composite = [{ cmd = "poe_test_echo x", executor = { type = "nope" } }]
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'composite'\n"
+        "     | Failed to interpret subtask #0 in sequence\n"
+        "     | From: ConfigValidationError(\"Invalid option 'executor': Unknown "
+        "executor type: 'nope'\")\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("group_executor", "expected_error"),
+    [
+        pytest.param(
+            '{ type = "nope" }', "Unknown executor type: 'nope'", id="unknown_type"
+        ),
+        pytest.param(
+            '"nope"', "Unknown executor type: 'nope'", id="unknown_type_string"
+        ),
+        pytest.param(
+            '{ type = "auto", location = "venv" }',
+            "Unexpected keys for executor config: {'location'}",
+            id="auto_with_options",
+        ),
+        pytest.param(
+            "{ type = [] }",
+            "Option 'type' must have a value of type: str",
+            id="non_string_type",
+        ),
+        pytest.param(
+            '{ type = "virtualenv", bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="unknown_option",
+        ),
+        pytest.param(
+            '{ bogus = "x" }',
+            "Unrecognized option 'bogus'",
+            id="untyped_unknown_option",
+        ),
+    ],
+)
+def test_group_executor_config_is_validated_when_running_another_task(
+    temp_pyproject, run_poe, group_executor, expected_error
+):
+    """
+    An invalid executor config on a group is reported whichever task is run
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe]
+        executor = "simple"
+
+        [tool.poe.tasks]
+        ok = "poe_test_echo ok"
+
+        [tool.poe.groups.grp]
+        executor = {group_executor}
+
+        [tool.poe.groups.grp.tasks]
+        grouped = "poe_test_echo grouped"
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert (
+        f"Error: Invalid option 'groups.grp.executor': {expected_error}"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("project_executor", ["auto", "simple"])
+def test_valid_task_and_group_executor_configs_are_accepted(
+    temp_pyproject, run_poe, project_executor
+):
+    """
+    Executor configs that some executor type accepts don't stop another task from
+    running, since a config without a type extends whichever type the task resolves
+    to when it runs
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe]
+        executor = "{project_executor}"
+
+        [tool.poe.tasks]
+        ok = {{ cmd = "poe_test_echo ok", executor = "simple" }}
+        untyped_venv = {{ cmd = "poe_test_echo x", executor = {{ location = "venv" }} }}
+        untyped_uv = {{ cmd = "poe_test_echo x", executor = {{ isolated = true }} }}
+        uv = {{ cmd = "poe_test_echo x", executor = {{ type = "uv", python = "3" }} }}
+
+        [tool.poe.groups.venvs]
+        executor = {{ type = "virtualenv", location = "no_such_venv" }}
+
+        [tool.poe.groups.venvs.tasks]
+        in_group = {{ cmd = "poe_test_echo x", executor = {{ location = "venv" }} }}
+
+        [tool.poe.groups.untyped]
+        executor = {{ location = "venv" }}
+
+        [tool.poe.groups.untyped.tasks]
+        untyped_group = {{ cmd = "poe_test_echo x", executor = "virtualenv" }}
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "ok\n"
+
+
+@pytest.mark.parametrize(
+    ("cli_args", "config", "ignored_from"),
+    [
+        pytest.param(
+            ("-e", "simple"),
+            """
+            [tool.poe.tasks.show]
+            cmd = "poe_test_echo active=${POE_ACTIVE}"
+            executor = { location = "venv" }
+            """,
+            "task 'show', since executor type 'simple' (set by --executor)",
+            id="cli_type",
+        ),
+        pytest.param(
+            (),
+            """
+            [tool.poe.groups.grp]
+            executor = { location = "venv" }
+            [tool.poe.groups.grp.tasks.show]
+            cmd = "poe_test_echo active=${POE_ACTIVE}"
+            executor = "simple"
+            """,
+            "group 'grp', since executor type 'simple' (set by task 'show')",
+            id="task_type",
+        ),
+    ],
+)
+def test_untyped_executor_options_are_ignored_when_type_is_overridden(
+    temp_pyproject, run_poe, cli_args, config, ignored_from
+):
+    """
+    Executor options without a type that the type chosen by a more specific level
+    doesn't take are ignored, and reported in verbose output
+    """
+    project_path = temp_pyproject(
+        """
+        [tool.poe]
+        executor = { type = "virtualenv", location = "no_such_venv" }
+        """
+        + config
+    )
+    result = run_poe("-v", *cli_args, "show", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "active=simple\n"
+    assert f" . Ignoring executor option 'location' from {ignored_from}" in (
+        result.capture
+    )
+
+
+def test_untyped_executor_options_extend_a_type_chosen_on_the_cli(
+    temp_pyproject, run_poe
+):
+    """
+    Executor options without a type that the type chosen with --executor takes are
+    kept and used
+    """
+    project_path = temp_pyproject("""
+        [tool.poe]
+        executor = "simple"
+
+        [tool.poe.tasks.show]
+        cmd = "poe_test_echo x"
+        executor = { location = "custom_venv" }
+        """)
+    result = run_poe("-e", "virtualenv", "show", cwd=project_path)
+    assert result.code == 1
+    error_line = next(
+        line for line in result.capture.splitlines() if line.startswith("Error: ")
+    )
+    assert error_line.startswith(
+        "Error: Could not find valid virtualenv at configured location: "
+    )
+    assert error_line.endswith("custom_venv")
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("cli_args", "config", "expected_error"),
+    [
+        pytest.param(
+            (),
+            """
+            [tool.poe.tasks.show]
+            cmd = "poe_test_echo x"
+            executor = { isolated = true }
+            """,
+            "Invalid executor config from task 'show' for executor type 'simple' "
+            "(chosen by auto): Unrecognized option 'isolated'",
+            id="auto_chosen_type",
+        ),
+        pytest.param(
+            ("-e", "auto"),
+            """
+            [tool.poe.tasks.show]
+            cmd = "poe_test_echo x"
+            executor = { isolated = true }
+            """,
+            "Invalid executor config from task 'show' for executor type 'simple' "
+            "(chosen by auto): Unrecognized option 'isolated'",
+            id="cli_auto_type",
+        ),
+        pytest.param(
+            (),
+            """
+            [tool.poe.groups.grp]
+            executor = "simple"
+            [tool.poe.groups.grp.tasks.show]
+            cmd = "poe_test_echo x"
+            executor = { location = "venv" }
+            """,
+            "Invalid executor config from task 'show' for executor type 'simple' "
+            "(set by group 'grp'): Unrecognized option 'location'",
+            id="inherited_type",
+        ),
+        pytest.param(
+            ("-X", "bogus=1"),
+            """
+            [tool.poe.tasks.show]
+            cmd = "poe_test_echo x"
+            executor = "simple"
+            """,
+            "Invalid executor config from --executor-opt for executor type 'simple' "
+            "(set by task 'show'): Unrecognized option 'bogus'",
+            id="cli_option",
+        ),
+    ],
+)
+def test_inapplicable_executor_option_error_names_its_source(
+    temp_pyproject, run_poe, cli_args, config, expected_error
+):
+    """
+    An executor option that the task's executor type doesn't take is reported with
+    where it came from and how the type was chosen
+    """
+    project_path = temp_pyproject(config)
+    result = run_poe(*cli_args, "show", cwd=project_path)
+    assert result.code == 1
+    assert f"Error: {expected_error}\n" in result.capture
+    assert result.stdout == ""
+
+
 def _make_shell_script(bin_dir: Path, name: str, content: str) -> Path:
     """
     Create an executable posix shell script with the given content
