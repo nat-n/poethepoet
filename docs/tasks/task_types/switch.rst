@@ -32,10 +32,14 @@ Available task options
 The following options are also accepted:
 
 **control** : ``str`` | ``dict``
-  A **required** inline definition for a task to be executed to get the value that will determine which case task to run. Neither the control task nor the case tasks can declare ``args``, ``deps``, ``uses`` or ``uses_env``; declare them on the switch task instead.
+  A **required** inline definition for a task to be executed to get the value that will determine which case task to run.
 
 **default** : ``Literal["pass", "fail"]`` :ref:`📖<Don't fail if there's no match>`
   Setting ``default =  "pass"`` will make the task succeed even if no case was matched to the value and there was no default case.
+
+.. note::
+
+  Neither the control task nor the case tasks can declare ``args``, ``deps``, ``uses`` or ``uses_env``; declare them on the switch task instead.
 
 
 Multiple values per case
