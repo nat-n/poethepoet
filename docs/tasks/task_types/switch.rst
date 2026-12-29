@@ -46,7 +46,7 @@ Multiple values per case
 ------------------------
 
 It is also possible to define multiple values for a single case option by providing a
-non-empty array of values like so:
+array of values like so:
 
 .. code-block:: toml
 

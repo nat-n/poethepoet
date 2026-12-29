@@ -35,7 +35,7 @@ class SwitchTask(PoeTask):
         control: str | dict
         """
         A required definition for a task to be executed to determine which case
-        task to run. It can't declare args, deps, uses, uses_env or capture_stdout.
+        task to run.
         """
 
         default: Literal["pass", "fail"] = "fail"
