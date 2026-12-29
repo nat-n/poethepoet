@@ -1,6 +1,4 @@
 # ruff: noqa: E501
-from collections.abc import Sequence
-
 import pytest
 
 from poethepoet.task import parallel as parallel_module
@@ -414,476 +412,119 @@ def test_customize_parallel_task_prefix(run_poe, monkeypatch):
     }
 
 
-@pytest.fixture
-def generate_pyproject(temp_pyproject):
-    def generator(
-        delay_factor=1,
-        seq1_ignore_fail=False,
-        seq2_ignore_fail=False,
-        para1_ignore_fail=False,
-        para2_ignore_fail=False,
-    ):
-        def fmt_ignore_fail(value):
-            if value is True:
-                return "ignore_fail = true"
-            if isinstance(value, str):
-                return f'ignore_fail = "{value}"'
-            return ""
-
-        slow_delay = 5 * 100 * delay_factor
-        fail_delay = 2 * 100 * delay_factor
-
-        project_tmpl = f"""
-            [tool.poe.tasks]
-            fast_success = "echo 'Great success!'"
-            slow_success = "poe_test_delayed_echo {slow_delay} 'Eventual success!'"
-            slow_fail = "poe_test_fail {fail_delay} 22"
-            fast_fail.shell = "echo 'failing fast with error'; exit 1;"
-
-            [tool.poe.tasks.lvl1_seq]
-            help = "A sequence including a failing task"
-            sequence = ["fast_success", "fast_fail", "fast_success"]
-            {fmt_ignore_fail(seq1_ignore_fail)}
-
-            [tool.poe.tasks.lvl1_para]
-            help = "A parallel including a failing task"
-            parallel = [
-                "slow_success", "fast_success", "fast_fail", "fast_success", "lvl1_seq"
-            ]
-            {fmt_ignore_fail(para1_ignore_fail)}
-
-            [tool.poe.tasks.lvl2_seq]
-            help = "A sequence including a failing parallel task"
-            sequence = ["fast_success", "lvl1_para", "fast_success"]
-            {fmt_ignore_fail(seq2_ignore_fail)}
-
-            [tool.poe.tasks.lvl2_para]
-            parallel = ["slow_success", "lvl2_seq", "fast_success"]
-            {fmt_ignore_fail(para2_ignore_fail)}
-        """
-
-        return temp_pyproject(project_tmpl)
-
-    return generator
+IGNORE = "ignore_fail = true"
+RETURN_NON_ZERO = 'ignore_fail = "return_non_zero"'
+FAIL_WARNING = "Warning: Parallel subtask 'fail' failed with non-zero exit status"
 
 
-def test_parallel_fail_all(run_poe_subproc, generate_pyproject, delay_factor):
-    slow_delay = 5 * 100 * delay_factor
-    project_path = generate_pyproject(delay_factor=delay_factor)
-
-    result = run_poe_subproc("lvl1_seq", cwd=project_path)
-    assert result.capture == (
-        "Poe => echo 'Great success!'\n"
-        "Poe => echo 'failing fast with error'; exit 1;\n"
-        "Error: Sequence aborted after failed subtask 'fast_fail'\n"
-    )
-    assert result.stdout == "Great success!\nfailing fast with error\n"
-    assert result.code == 1
-
-    result = run_poe_subproc("lvl1_para", cwd=project_path)
-    assert (
-        sequences_are_similar(
-            result.capture_lines,
+@pytest.mark.parametrize(
+    ("task_name", "options", "code", "messages"),
+    [
+        pytest.param(
+            "inner",
+            {},
+            4,
             [
-                f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-                "Poe => echo 'Great success!'",
-                "Poe => echo 'failing fast with error'; exit 1;",
-                "Poe => echo 'Great success!'",
-                "Poe => echo 'Great success!'",
-                "Poe => echo 'failing fast with error'; exit 1;",
-                "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-                "Error: Parallel task 'lvl1_para' aborted after failed subtask 'fast_fail'",
+                FAIL_WARNING,
+                "Error: Parallel task 'inner' aborted after failed subtask 'fail'",
             ],
-        )
-        or sequences_are_similar(
-            result.capture_lines,
+            id="parallel_aborts",
+        ),
+        pytest.param(
+            "seq",
+            {},
+            4,
             [
-                f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-                "Poe => echo 'Great success!'",
-                "Poe => echo 'failing fast with error'; exit 1;",
-                "Poe => echo 'Great success!'",
-                "Poe => echo 'Great success!'",
-                "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-                "Error: Parallel task 'lvl1_para' aborted after failed subtask 'fast_fail'",
+                FAIL_WARNING,
+                "Error: Sequence aborted after failed subtask 'inner'",
+                "     | From: ExecutionError(\"Parallel task 'inner' aborted after failed subtask 'fail'\")",
             ],
-        )
-        or sequences_are_similar(
-            result.capture_lines,
+            id="sequence_aborts_with_nested_parallel",
+        ),
+        pytest.param(
+            "outer",
+            {},
+            4,
             [
-                f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-                "Poe => echo 'Great success!'",
-                "Poe => echo 'failing fast with error'; exit 1;",
-                "Poe => echo 'Great success!'",
-                "Poe => echo 'Great success!'",
-                "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-                "Error: Parallel task 'lvl1_para' aborted after failed subtask 'fast_fail'",
-                "Poe => echo 'failing fast with error'; exit 1;",
+                FAIL_WARNING,
+                "Warning: Parallel subtask 'seq' failed with exception: Sequence aborted after failed subtask 'inner'",
+                "Error: Parallel task 'outer' aborted after failed subtask 'seq'",
             ],
-        )
-    )
-    assert set(result.output_lines) in (
-        {
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-        },
-        {  # Sometimes the task takes longer to quit and we get more output
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "slow_success | Eventual success!",
-        },
-    )
-    assert result.code == 1
-
-    result = run_poe_subproc("lvl2_seq", cwd=project_path)
-
-    # Sporadically there are warnings like:
-    #    Warning: Exception while closing stdin for 25569: [Errno 32] Broken pipe
-    # These need to be filtered out, as it is timing dependent if they occur or not.
-    lvl2_seq_capture_lines = filter_capture_lines(
-        result.capture_lines, "Warning: Exception while closing stdin"
-    )
-    assert sequences_are_similar(
-        lvl2_seq_capture_lines,
-        (
-            "Poe => echo 'Great success!'",
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",  # not always reached
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Error: Sequence aborted after failed subtask 'lvl1_para'",
-            "     | From: ExecutionError(\"Parallel task 'lvl1_para' aborted after failed subtask 'fast_fail'\")",
+            id="parallel_aborts_with_nested_sequence",
         ),
-    ) or sequences_are_similar(
-        lvl2_seq_capture_lines,
-        (
-            "Poe => echo 'Great success!'",
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Error: Sequence aborted after failed subtask 'lvl1_para'",
-            "     | From: ExecutionError(\"Parallel task 'lvl1_para' aborted after failed subtask 'fast_fail'\")",
+        pytest.param(
+            "seq",
+            {"inner": IGNORE},
+            0,
+            [FAIL_WARNING],
+            id="sequence_continues_after_nested_parallel_ignores_failure",
         ),
-    )
-
-    # fast_success from lvl1_seq (running as a parallel subtask) may arrive before
-    # or after fast_fail depending on timing, so accept 2 or 3 fast_success lines.
-    # slow_success may also complete before fast_fail on slower systems.
-    assert (
-        result.stdout.startswith(
-            "Great success!\n"
-            "fast_success | Great success!\n"
-            "fast_success | Great success!\n"
-            "fast_fail | failing fast with error\n"
-        )
-        or result.stdout.startswith(
-            "Great success!\n"
-            "fast_success | Great success!\n"
-            "fast_success | Great success!\n"
-            "fast_success | Great success!\n"
-            "fast_fail | failing fast with error\n"
-        )
-        or result.stdout.startswith(
-            "Great success!\n"
-            "fast_success | Great success!\n"
-            "fast_success | Great success!\n"
-            "fast_success | Great success!\n"
-            "slow_success | Eventual success!\n"
-            "fast_fail | failing fast with error\n"
-        )
-    )
-    assert result.code == 1
-
-    result = run_poe_subproc("lvl2_para", cwd=project_path)
-    lvl2_para_capture_lines = filter_capture_lines(
-        result.capture_lines, "Warning: Exception while closing stdin"
-    )
-    assert sequences_are_similar(
-        lvl2_para_capture_lines,
-        (
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",  # sometimes too late
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Warning: Parallel subtask 'lvl2_seq' failed with exception: Sequence aborted after failed subtask 'lvl1_para'",
-            "Error: Parallel task 'lvl2_para' aborted after failed subtask 'lvl2_seq'",
+        pytest.param(
+            "inner",
+            {"inner": RETURN_NON_ZERO},
+            4,
+            [FAIL_WARNING, "Error: Subtask 'fail' returned non-zero exit status"],
+            id="parallel_returns_non_zero",
         ),
-    ) or sequences_are_similar(
-        lvl2_para_capture_lines,
-        (
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Warning: Parallel subtask 'lvl2_seq' failed with exception: Sequence aborted after failed subtask 'lvl1_para'",
-            "Error: Parallel task 'lvl2_para' aborted after failed subtask 'lvl2_seq'",
+        pytest.param(
+            "seq",
+            {"inner": RETURN_NON_ZERO, "seq": IGNORE},
+            0,
+            [FAIL_WARNING, "Warning: Subtask 'fail' returned non-zero exit status"],
+            id="sequence_ignores_nested_parallel_returning_non_zero",
         ),
-    )
-
-    assert set(result.output_lines) in (
-        {
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-        },
-        {  # Sometimes the task takes longer to quit and we get more output
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "slow_success | Eventual success!",
-        },
-    )
-    assert result.code == 1
-
-
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
-def test_parallel_ignore_failures(run_poe_subproc, generate_pyproject, delay_factor):
-    slow_delay = 5 * 100 * delay_factor
-    project_path = generate_pyproject(
-        delay_factor=delay_factor,
-        seq1_ignore_fail=True,
-        seq2_ignore_fail=True,
-        para1_ignore_fail=True,
-        para2_ignore_fail=True,
-    )
-
-    result = run_poe_subproc("lvl1_seq", cwd=project_path)
-    assert result.capture == (
-        "Poe => echo 'Great success!'\n"
-        "Poe => echo 'failing fast with error'; exit 1;\n"
-        "Poe => echo 'Great success!'\n"
-    )
-    assert result.stdout == (
-        "Great success!\nfailing fast with error\nGreat success!\n"
-    )
-    assert result.code == 0
-
-    result = run_poe_subproc("lvl1_para", cwd=project_path)
-    assert sequences_are_similar(
-        result.capture_lines,
-        (
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Poe => echo 'Great success!'",
+        pytest.param(
+            "outer",
+            {"outer": IGNORE},
+            0,
+            [
+                FAIL_WARNING,
+                "Warning: Parallel subtask 'seq' failed with exception: Sequence aborted after failed subtask 'inner'",
+            ],
+            id="parallel_ignores_nested_sequence_aborting",
         ),
-    )
-
-    assert sequences_are_similar(
-        result.output_lines,
-        (
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "slow_success | Eventual success!",
+        pytest.param(
+            "outer",
+            {"inner": IGNORE, "seq": IGNORE, "outer": IGNORE},
+            0,
+            [FAIL_WARNING],
+            id="failure_ignored_at_every_level",
         ),
-    )
-    assert result.code == 0
+    ],
+)
+def test_nested_failure(run_poe, temp_pyproject, task_name, options, code, messages):
+    """
+    A failure within nested parallel and sequence tasks is reported at each level that it
+    propagates to, until it's ignored
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks]
+        ok = "poe_test_echo ok"
+        after_inner = "poe_test_echo after inner"
+        fail = "poe_test_fail 0 4"
 
-    result = run_poe_subproc("lvl2_seq", cwd=project_path)
-    assert sequences_are_similar(
-        result.capture_lines,
-        (
-            "Poe => echo 'Great success!'",
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-        ),
-    )
-    assert sequences_are_similar(
-        result.output_lines,
-        (
-            "Great success!",
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "slow_success | Eventual success!",
-            "Great success!",
-        ),
-    )
-    assert result.code == 0
+        [tool.poe.tasks.inner]
+        parallel = ["fail", "ok"]
+        {options.get("inner", "")}
 
-    result = run_poe_subproc("lvl2_para", cwd=project_path)
-    assert sequences_are_similar(
-        result.capture_lines,
-        (
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-        ),
-    )
+        [tool.poe.tasks.seq]
+        sequence = ["ok", "inner", "after_inner"]
+        {options.get("seq", "")}
 
-    assert sequences_are_similar(
-        result.output_lines,
-        (
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "slow_success | Eventual success!",
-            "slow_success | Eventual success!",
-            "fast_success | Great success!",
-        ),
-    )
-    assert result.code == 0
+        [tool.poe.tasks.outer]
+        parallel = ["seq", "ok"]
+        {options.get("outer", "")}
+        """)
 
+    result = run_poe(task_name, cwd=project_path)
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
-def test_parallel_ignore_but_propagate_failures(
-    run_poe_subproc, generate_pyproject, delay_factor
-):
-    slow_delay = 5 * 100 * delay_factor
-    project_path = generate_pyproject(
-        delay_factor=delay_factor,
-        seq1_ignore_fail=True,
-        seq2_ignore_fail=True,
-        para1_ignore_fail="return_non_zero",
-        para2_ignore_fail=True,
-    )
-
-    result = run_poe_subproc("lvl1_para", cwd=project_path)
-    assert sequences_are_similar(
-        result.capture_lines,
-        (
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Poe => echo 'Great success!'",
-            "Error: Subtask 'fast_fail' returned non-zero exit status",
-        ),
-    )
-
-    assert sequences_are_similar(
-        result.output_lines,
-        (
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "slow_success | Eventual success!",
-        ),
-    )
-    assert result.code == 1
-
-    result = run_poe_subproc("lvl2_seq", cwd=project_path)
-    assert sequences_are_similar(
-        result.capture_lines,
-        (
-            "Poe => echo 'Great success!'",
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Poe => echo 'Great success!'",
-            "Warning: Subtask 'fast_fail' returned non-zero exit status",
-            "Poe => echo 'Great success!'",
-        ),
-    )
-    assert sequences_are_similar(
-        result.output_lines,
-        (
-            "Great success!",
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "slow_success | Eventual success!",
-            "Great success!",
-        ),
-    )
-    assert result.code == 0
-
-    result = run_poe_subproc("lvl2_para", cwd=project_path)
-    assert sequences_are_similar(
-        result.capture_lines,
-        (
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            f"Poe => poe_test_delayed_echo {slow_delay} 'Eventual success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'Great success!'",
-            "Poe => echo 'failing fast with error'; exit 1;",
-            "Warning: Parallel subtask 'fast_fail' failed with non-zero exit status",
-            "Poe => echo 'Great success!'",
-            "Warning: Subtask 'fast_fail' returned non-zero exit status",
-            "Poe => echo 'Great success!'",
-        ),
-    )
-
-    assert sequences_are_similar(
-        result.output_lines,
-        (
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "fast_fail | failing fast with error",
-            "fast_success | Great success!",
-            "slow_success | Eventual success!",
-            "slow_success | Eventual success!",
-            "fast_success | Great success!",
-        ),
-    )
-    assert result.code == 0
+    assert result.code == code
+    assert [
+        line for line in result.capture_lines if not line.startswith("Poe =>")
+    ] == messages
+    if task_name != "inner":
+        # The sequence only carries on if either it or the nested parallel ignores it
+        assert ("after inner" in result.stdout) == bool({"inner", "seq"} & {*options})
 
 
 def test_parallel_bool_flag(run_poe):
@@ -922,37 +563,6 @@ def test_parallel_task_forwards_extra_args_with_trailing_args(run_poe):
     )
     assert "extra: before hello world after" in result.stdout
     assert result.stderr == ""
-
-
-def filter_capture_lines(capture_lines: list[str], *prefixes: str) -> list[str]:
-    return [
-        line for line in capture_lines if not any(line.startswith(p) for p in prefixes)
-    ]
-
-
-def sequences_are_similar(seq1: Sequence, seq2: Sequence, distance: int = 1):
-    """
-    Check if two sequences have the same items in almost the same order.
-    The distance param determines how far removed equal items can be to be considered
-    similar.
-    """
-    if len(seq1) != len(seq2):
-        return False
-
-    null = object()
-    index = 0
-    compare = list(seq2)
-    while index < len(seq1):
-        for comp_index in range(
-            max(0, index - distance), min(len(seq1), index + distance + 1)
-        ):
-            if seq1[index] == compare[comp_index]:
-                compare[comp_index] = null
-                index += 1
-                break
-        else:
-            return False
-    return True
 
 
 @pytest.mark.parametrize(
