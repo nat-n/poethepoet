@@ -4,9 +4,11 @@ import shlex
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import ConfigValidationError, ExecutionError
-from .base import PoeTask, TaskContext
+from .base import PoeTask, TaskContext, parse_task_reference_name
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ..config import PoeConfig
     from ..context import RunContext
     from ..env.task_env import TaskEnv
@@ -43,10 +45,12 @@ class RefTask(PoeTask):
         Override: ref tasks cannot declare an executor (see
         ``TaskOptions.validate``). Drop it from the inherited properties so
         the existing ``additionalProperties: false`` rejects the key at
-        schema-validation time.
+        schema-validation time. The content must name a task, so it can't be
+        blank.
         """
         fragment = super().__schema_fragment__(ctx)
         fragment["properties"].pop("executor", None)
+        fragment["properties"][cls.__key__]["pattern"] = r"\S"
         return fragment
 
     class TaskSpec(PoeTask.TaskSpec):
@@ -58,7 +62,10 @@ class RefTask(PoeTask):
             Perform validations on this TaskSpec that apply to a specific task type
             """
 
-            task_name_ref = shlex.split(self.content)[0]
+            if not (task_name_ref := parse_task_reference_name(self.content)):
+                raise ConfigValidationError(
+                    f"Invalid reference to task: {self.content!r}"
+                )
 
             if task_name_ref not in task_specs:
                 raise ConfigValidationError(
@@ -81,6 +88,14 @@ class RefTask(PoeTask):
                     f"{task_name_ref!r}"
                 )
 
+        def iter_task_references(self) -> Iterator[str]:
+            """
+            A ref task always runs the referenced task
+            """
+            yield from super().iter_task_references()
+            if task_name := parse_task_reference_name(self.content):
+                yield task_name
+
         def accepts_option(
             self,
             option_name: str,
@@ -94,13 +109,14 @@ class RefTask(PoeTask):
             if option_name == "capture_stdout":
                 _seen = _seen or set()
                 if id(self) in _seen:
-                    # Part of a ref cycle; let graph-build cycle detection report it
+                    # Part of a ref cycle; let validation report it
                     return True
                 _seen.add(id(self))
 
-                target_name = shlex.split(self.content)[0]
-                if target_name not in task_specs:
-                    # Unknown target; let _task_validations report this error
+                if (
+                    target_name := parse_task_reference_name(self.content)
+                ) is None or target_name not in task_specs:
+                    # Invalid or unknown target; let _task_validations report it
                     return True
                 return task_specs.get(target_name).accepts_option(
                     option_name, task_specs, _seen

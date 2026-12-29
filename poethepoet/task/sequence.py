@@ -6,7 +6,7 @@ from ..exceptions import ConfigValidationError, ExecutionError, PoeException
 from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
     from ..config import ConfigPartition, PoeConfig
     from ..config.partition import GroupConfig
@@ -103,7 +103,7 @@ class SequenceTask(PoeTask):
                     sub_task_def
                     if (
                         isinstance(sub_task_def, str)
-                        and (sub_task_def[0].isalpha() or sub_task_def[0] == "_")
+                        and (sub_task_def[:1].isalpha() or sub_task_def[:1] == "_")
                     )
                     else SequenceTask._subtask_name(name, index)
                 )
@@ -142,6 +142,14 @@ class SequenceTask(PoeTask):
                         )
 
                 subtask.validate(config, task_specs)
+
+        def iter_task_references(self) -> Iterator[str]:
+            """
+            A sequence task runs each of its subtasks
+            """
+            yield from super().iter_task_references()
+            for subtask in self.subtasks:
+                yield from subtask.iter_task_references()
 
     @classmethod
     def __schema_fragment__(cls, ctx: Any) -> dict:

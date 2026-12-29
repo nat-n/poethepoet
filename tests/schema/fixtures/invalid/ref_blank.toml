@@ -1,0 +1,3 @@
+# expected_error: Invalid reference to task
+[tool.poe.tasks.r]
+ref = " "

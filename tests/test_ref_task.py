@@ -402,3 +402,19 @@ def test_ref_rejects_executor(temp_pyproject, run_poe, executor):
         "     | Option 'executor' cannot be set on a ref task\n"
     ) in result.capture
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "content", ['""', '"  "', '"\'unclosed"'], ids=["empty", "blank", "unclosed"]
+)
+def test_ref_rejects_content_without_task_name(temp_pyproject, run_poe, content):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.r]
+        ref = {content}
+        """)
+    result = run_poe("r", cwd=project_path)
+    assert result.code == 1
+    assert "Error: Invalid task 'r'\n     | Invalid reference to task: " in (
+        result.capture
+    )
+    assert result.stdout == ""

@@ -147,3 +147,10 @@ Here ``_aws-creds`` returns several ``AWS_*=...`` lines, which are then exposed 
 .. note::
 
   As is conventional in poethepoet, lowercase variables prefixed with ``_`` (e.g. ``_my_private_var``) are considered private — accessible within task config but not exposed on the subprocess environment at runtime.
+
+Cyclic task references
+----------------------
+
+A task that runs itself, directly or via other tasks, would never finish, so any cycle of task references via ``ref``, ``sequence`` or ``parallel`` tasks, or the ``deps``, ``uses`` or ``uses_env`` options, is rejected as invalid config, with an error naming the tasks in the cycle, e.g. ``Cyclic task reference detected: a -> b -> a``. Every task is validated whenever poe runs, so such a cycle is reported whichever task is run.
+
+References from the cases of a :doc:`switch<../tasks/task_types/switch>` task are not considered, since recursion through a switch case may end depending on the output of the control task.

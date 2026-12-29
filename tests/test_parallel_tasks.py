@@ -1314,6 +1314,7 @@ def test_parallel_task_exits_quietly_when_its_output_is_closed(
     [
         ('parallel = "poe_test_echo a"', "Content for ParallelTask must be a list"),
         ('parallel = [{ help = "x" }]', "Failed to interpret subtask #0 in parallel"),
+        ('parallel = [""]', "Invalid reference to task: ''"),
     ],
 )
 def test_parallel_with_invalid_content(

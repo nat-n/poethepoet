@@ -1194,6 +1194,7 @@
         },
         "ref": {
           "description": "Invokes another task by name, with or without arguments.",
+          "pattern": "\\S",
           "type": "string"
         },
         "uses": {
@@ -1269,6 +1270,7 @@
         },
         "ref": {
           "description": "Invokes another task by name, with or without arguments.",
+          "pattern": "\\S",
           "type": "string"
         },
         "uses": {

@@ -283,6 +283,7 @@ def test_sequence_subtask_ref_to_task_with_deps_and_uses(temp_pyproject, run_poe
     [
         ("sequence = 5", "Content for SequenceTask must be a list"),
         ('sequence = [{ help = "x" }]', "Failed to interpret subtask #0 in sequence"),
+        ('sequence = [""]', "Invalid reference to task: ''"),
     ],
 )
 def test_sequence_with_invalid_content(
