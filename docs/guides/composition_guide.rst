@@ -153,4 +153,4 @@ Recursive tasks
 
 A task that runs itself, directly or via other tasks (e.g. a sequence item or switch case that refs it), fails with an error such as ``Task 'a' runs within itself, which exceeds the max_recursion of 0``, rather than recursing forever. To allow recursion, for example to repeat until a :doc:`switch<../tasks/task_types/switch>` task selects another case or until a subtask fails, set the :doc:`max_recursion<../global_options>` global option to the number of times a task may run within itself.
 
-A cycle of tasks that only reference each other via ``deps``, ``uses`` or ``uses_env`` can never end, so it is rejected before any task runs.
+A cycle of tasks that only reference each other via ``deps``, ``uses`` or ``uses_env`` can never end, so it is rejected before any task in it runs.
