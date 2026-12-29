@@ -273,34 +273,10 @@ def test_param_expansion_argument_tokenization(
 @pytest.mark.parametrize(
     ("cmd_args", "expected_args"),
     [
-        pytest.param("[${S}]", ["[val]"], id="brace"),
-        pytest.param("[$S]", ["[val]"], id="bare"),
-        pytest.param("x[${S}]", ["x[val]"], id="prefix"),
-        pytest.param("a[${S}]b c", ["a[val]b", "c"], id="infix"),
-        pytest.param("[!${S}]", ["[!val]"], id="negated"),
-        pytest.param("[${S:+y}]", ["[y]"], id="alt_value_operator"),
-        pytest.param('x["a b"]', ["x[a b]"], id="quoted"),
+        pytest.param("a[${S}]b c", ["a[val]b", "c"], id="param_in_bracket"),
         pytest.param('"${G}"*', ["v[1]*"], id="quoted_glob_value"),
-        pytest.param("'a[b'*", ["a[b*"], id="quoted_bracket"),
-        pytest.param("'a?b'*", ["a?b*"], id="quoted_question_mark"),
         pytest.param(r"\*${S}*", ["*val*"], id="escaped_star"),
-        pytest.param("${S}*", ["val*"], id="param_then_star"),
-        pytest.param("[abc]", ["[abc]"], id="literal_bracket_glob"),
-        pytest.param('"[${S}]"', ["[val]"], id="double_quoted"),
-        pytest.param(r"\[${S}]", ["[val]"], id="escaped_bracket"),
-        pytest.param("'[${S}]'", ["[${S}]"], id="single_quoted"),
-        pytest.param("${S}[x]", ["val[x]"], id="param_then_bracket_glob"),
-        pytest.param("${G}", ["v[1]"], id="param_with_glob_chars"),
-        pytest.param('["*"]', ["[*]"], id="quoted_star_in_bracket"),
-        pytest.param('["$S"]', ["[val]"], id="quoted_param_in_bracket"),
-        pytest.param("[${S}][x]", ["[val][x]"], id="consecutive_brackets"),
-        pytest.param("${OPEN}${CLOSE}", ["[ab]"], id="bracket_split_over_params"),
-        pytest.param("[${S}", ["[val"], id="unclosed_bracket"),
         pytest.param("[ -n ${S} ]", ["[", "-n", "val", "]"], id="bracket_command"),
-        pytest.param("[a$]", ["[a$]"], id="dollar_without_param"),
-        pytest.param("[ -f foo ]", ["[", "-f", "foo", "]"], id="test_command"),
-        pytest.param("[a b]", ["[a", "b]"], id="whitespace_in_bracket"),
-        pytest.param(r"[a\ b]", ["[a b]"], id="escaped_space_in_bracket"),
     ],
 )
 def test_param_expansion_in_unmatched_glob(
@@ -308,7 +284,8 @@ def test_param_expansion_in_unmatched_glob(
 ):
     """
     A glob word that matches nothing is passed on as bash would: the word after
-    parameter expansion and quote removal.
+    parameter expansion and quote removal. More cases are covered by
+    test_resolve_glob_patterns.
     """
     project_path = temp_pyproject(
         f"""
@@ -316,11 +293,7 @@ def test_param_expansion_in_unmatched_glob(
         cmd = '''echo {cmd_args}'''
         """
     )
-    result = run_poe(
-        "run",
-        cwd=project_path,
-        env={"S": "val", "G": "v[1]", "OPEN": "[a", "CLOSE": "b]"},
-    )
+    result = run_poe("run", cwd=project_path, env={"S": "val", "G": "v[1]"})
 
     assert result.code == 0, result.capture
     assert result.capture == f"Poe => {shlex.join(['echo', *expected_args])}\n"
