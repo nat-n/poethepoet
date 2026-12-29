@@ -1,0 +1,14 @@
+[tool.poe.tasks]
+clean = "rm -rf dist"
+
+[tool.poe.tasks.deploy]
+shell = "deploy.sh"
+interpreter = "bash"
+cwd = "src"
+deps = ["clean"]
+uses = { VERSION = "clean" }
+uses_env = ["clean"]
+env = { REGION = "eu" }
+envfile = { optional = "deploy.env" }
+executor = { location = ".venv" }
+verbosity = -1
