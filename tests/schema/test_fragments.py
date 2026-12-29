@@ -111,10 +111,14 @@ def test_task_def_with_case_schema_has_case_key_in_each_variant(
         )
 
 
-@pytest.mark.parametrize("case", [1.5, [1, 1.5], True, ["a", 2, False]])
+@pytest.mark.parametrize(
+    "case",
+    [1.5, [1, 1.5], True, ["a", 2, False]],
+    ids=["float", "float-in-array", "bool", "mixed-array"],
+)
 def test_switch_case_schema_accepts_scalar_values(case: object) -> None:
     """
-    The runtime accepts any string, number or boolean case, floats included
+    The schema accepts any string, number or boolean case, floats included
     """
     from jsonschema import Draft7Validator
 
@@ -127,6 +131,29 @@ def test_switch_case_schema_accepts_scalar_values(case: object) -> None:
         }
     }
     assert not list(validator.iter_errors(config))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [[], [[1, 2]], {"a": 1}],
+    ids=["empty-array", "nested-array", "table"],
+)
+def test_switch_case_schema_rejects_non_scalar_values(case: object) -> None:
+    """
+    The schema only documents scalar cases, though the runtime still matches nested
+    arrays and tables via str()
+    """
+    from jsonschema import Draft7Validator
+
+    from poethepoet.schema.generator import build_schema
+
+    validator = Draft7Validator(build_schema())
+    config = {
+        "tasks": {
+            "sw": {"control": "echo 1", "switch": [{"case": case, "cmd": "echo hi"}]}
+        }
+    }
+    assert list(validator.iter_errors(config))
 
 
 @pytest.mark.parametrize(

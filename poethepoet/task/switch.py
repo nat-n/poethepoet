@@ -82,7 +82,7 @@ class SwitchTask(PoeTask):
                                 )
 
                     # Check the raw control def, since the switch's args replace its
-                    # own. A string control can't declare options.
+                    # own
                     if isinstance(control_def := item.get("control"), dict):
                         for banned_option in SUBTASK_OPTIONS_BLOCKLIST:
                             if banned_option in control_def:
@@ -111,6 +111,7 @@ class SwitchTask(PoeTask):
             super().__init__(
                 name, task_def, factory, source, parent=parent, group=group
             )
+
             switch_args = task_def.get("args")
             control_task_def = task_def["control"]
 
