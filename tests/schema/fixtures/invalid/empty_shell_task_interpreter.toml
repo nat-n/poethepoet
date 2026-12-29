@@ -1,0 +1,4 @@
+# expected_error: Option 'interpreter' must have a value of type
+[tool.poe.tasks.bad]
+shell = "echo"
+interpreter = []

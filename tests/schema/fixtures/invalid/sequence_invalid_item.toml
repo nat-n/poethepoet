@@ -1,0 +1,3 @@
+# expected_error: Content for CmdTask must be a str
+[tool.poe.tasks]
+bad.sequence = [{ cmd = 9999 }]

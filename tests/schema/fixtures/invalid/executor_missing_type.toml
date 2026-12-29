@@ -1,0 +1,3 @@
+# expected_error: Missing required key 'type' from executor option
+[tool.poe]
+executor = { isolated = true }

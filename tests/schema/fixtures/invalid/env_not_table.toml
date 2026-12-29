@@ -1,0 +1,3 @@
+# expected_error: Option 'env' must be a dict
+[tool.poe]
+env = "A=1"

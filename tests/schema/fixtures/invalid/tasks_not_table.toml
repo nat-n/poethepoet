@@ -1,0 +1,3 @@
+# expected_error: Option 'tasks' must be a dict
+[tool.poe]
+tasks = ["echo"]

@@ -1,0 +1,3 @@
+# expected_error: Invalid group name 'bad group'
+[tool.poe.groups."bad group".tasks]
+grouped = "echo"

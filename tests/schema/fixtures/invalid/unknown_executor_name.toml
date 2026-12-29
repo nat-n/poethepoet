@@ -1,0 +1,3 @@
+# expected_error: Unknown executor type: 'nope'
+[tool.poe]
+executor = "nope"

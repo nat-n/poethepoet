@@ -1,0 +1,3 @@
+# expected_error: Task names must start with a letter or underscore
+[tool.poe.tasks]
+1bad = "echo"

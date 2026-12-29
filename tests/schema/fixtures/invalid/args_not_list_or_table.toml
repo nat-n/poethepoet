@@ -1,0 +1,4 @@
+# expected_error: Option 'args' must have a value of type
+[tool.poe.tasks.bad]
+cmd = "echo"
+args = "x"

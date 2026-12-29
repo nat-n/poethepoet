@@ -1,0 +1,3 @@
+# expected_error: Unsupported option 'args' for task declared inside parallel
+[tool.poe.tasks.bad]
+parallel = [{ cmd = "echo hi", args = ["x"] }]
