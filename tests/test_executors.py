@@ -347,6 +347,12 @@ def test_global_executor_config_rejects_non_string_type(temp_pyproject, run_poe)
         ),
         pytest.param(
             '"simple"',
+            'executor = ""',
+            "Unknown executor type: ''",
+            id="empty_type_string",
+        ),
+        pytest.param(
+            '"simple"',
             'executor = { type = "virtualenv", bogus = "x" }',
             "Unrecognized option 'bogus'",
             id="unknown_option",
@@ -393,6 +399,29 @@ def test_task_executor_config_is_validated_when_running_another_task(
     assert result.code == 1
     assert (
         f"Error: Invalid task 'bad'\n     | Invalid option 'executor': {expected_error}"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+def test_inline_subtask_executor_config_is_validated_when_running_another_task(
+    temp_pyproject, run_poe
+):
+    """
+    An invalid executor config on an inline subtask is reported whichever task is
+    run
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks]
+        ok = "poe_test_echo ok"
+        composite = [{ cmd = "poe_test_echo x", executor = { type = "nope" } }]
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'composite'\n"
+        "     | Failed to interpret subtask #0 in sequence\n"
+        "     | From: ConfigValidationError(\"Invalid option 'executor': Unknown "
+        "executor type: 'nope'\")\n"
     ) in result.capture
     assert result.stdout == ""
 

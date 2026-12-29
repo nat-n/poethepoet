@@ -1007,6 +1007,25 @@ def test_parallel_rejects_executor(temp_pyproject, run_poe, executor):
     assert result.stdout == ""
 
 
+def test_parallel_rejects_executor_on_inline_composite_subtask(temp_pyproject, run_poe):
+    """
+    A composite task defined inline within a parallel may not set an executor
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.par]
+        parallel = [{ sequence = [{ cmd = "poe_test_echo hi" }], executor = "simple" }]
+        """)
+    result = run_poe("par", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'par'\n"
+        "     | Failed to interpret subtask #1 in parallel\n"
+        "     | From: ConfigValidationError(\"Option 'executor' is not supported by "
+        'this task type")\n'
+    ) in result.capture
+    assert result.stdout == ""
+
+
 def test_parallel_subtask_ref_to_task_with_deps_and_uses(temp_pyproject, run_poe):
     """
     A named task with deps and uses still has them honoured when it is referenced
