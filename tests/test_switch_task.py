@@ -672,34 +672,20 @@ def test_switch_task_args_and_dependencies_reach_control_task(
     assert result.stdout == "dep\nmatched\n"
 
 
-@pytest.mark.parametrize(
-    ("case_toml", "case_repr"),
-    [
-        ("[]", "[]"),
-        ("{ a = 1 }", "{'a': 1}"),
-        ("[[1, 2]]", "[[1, 2]]"),
-        ("[{ a = 1 }]", "[{'a': 1}]"),
-        ("[[1979-05-27]]", "[[datetime.date(1979, 5, 27)]]"),
-    ],
-    ids=["empty", "table", "nested", "table-item", "nested-date"],
-)
-def test_switch_rejects_invalid_case_value(
-    temp_pyproject, run_poe, case_toml, case_repr
-):
+def test_switch_rejects_empty_case_array(temp_pyproject, run_poe):
     """
-    A case must be a string, number or boolean, or a non-empty array of these
+    An empty case array could never match, so it's rejected
     """
-    project_path = temp_pyproject(f"""
+    project_path = temp_pyproject("""
         [tool.poe.tasks.sw]
         control.expr = "'a'"
-        switch = [{{ case = {case_toml}, cmd = "poe_test_echo A" }}]
+        switch = [{ case = [], cmd = "poe_test_echo A" }]
         """)
     result = run_poe("sw", cwd=project_path)
     assert result.code == 1
     assert (
         "Error: Invalid task 'sw'\n"
-        f"     | Invalid case {case_repr}, expected a string, number, boolean, or a "
-        "non-empty array of these\n"
+        "     | Invalid case [], expected a value or a non-empty array\n"
     ) in result.capture
     assert result.stdout == ""
 
@@ -714,13 +700,29 @@ def test_switch_rejects_invalid_case_value(
         ("'1979-05-27'", "1979-05-27"),
         ("'07:32:00'", "[07:32:00]"),
         ("'1979-05-27 07:32:00'", "1979-05-27T07:32:00"),
+        ("[1, 2]", "[[1, 2]]"),
+        ("{'a': 1}", "{ a = 1 }"),
+        ("[]", "[[]]"),
     ],
-    ids=["float", "float-in-array", "bool", "int-in-array", "date", "time", "datetime"],
+    ids=[
+        "float",
+        "float-in-array",
+        "bool",
+        "int-in-array",
+        "date",
+        "time",
+        "datetime",
+        "nested-array",
+        "table",
+        "nested-empty-array",
+    ],
 )
-def test_switch_scalar_case_values(temp_pyproject, run_poe, control, case_toml):
+def test_switch_case_values_match_as_strings(
+    temp_pyproject, run_poe, control, case_toml
+):
     """
-    String, number, boolean and TOML date or time cases match the control task's
-    output as strings
+    Case values match the control task's output after conversion with str(),
+    including values the schema doesn't accept, such as dates and tables
     """
     project_path = temp_pyproject(f"""
         [tool.poe.tasks.sw]
