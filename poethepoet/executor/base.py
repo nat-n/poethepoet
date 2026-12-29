@@ -615,6 +615,11 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
             )
 
         executor_type = config["type"]
+        if not isinstance(executor_type, str):
+            raise ConfigValidationError(
+                "Option 'type' must have a value of type: str",
+                global_option="executor.type",
+            )
         if executor_type == "auto":
             extra_options = set(config.keys()) - {"type"}
             if extra_options:
@@ -631,6 +636,42 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
 
         else:
             next(cls.__executor_types[executor_type].ExecutorOptions.parse(config))
+
+    @classmethod
+    def validate_partial_config(cls, config: Mapping[str, Any], *, option: str) -> None:
+        """
+        Validate the executor config of a task or group. A config without a type
+        extends whichever type the task resolves to when it runs, so it's only
+        rejected if no executor type accepts it. This only inspects the config, so
+        the environment isn't checked. Errors name the given option.
+        """
+        try:
+            if "type" in config:
+                cls.validate_config(dict(config))
+            else:
+                cls._validate_untyped_config(config)
+        except ConfigValidationError as error:
+            raise ConfigValidationError(
+                f"Invalid option {option!r}: {error.msg}"
+            ) from None
+
+    @classmethod
+    def _validate_untyped_config(cls, config: Mapping[str, Any]) -> None:
+        """
+        Accept the config if any executor type accepts it, otherwise raise the error
+        from a type that accepts all its keys, if there is one.
+        """
+        errors: list[tuple[bool, ConfigValidationError]] = []
+        for executor_type, executor_cls in cls.__executor_types.items():
+            try:
+                cls.validate_config({**config, "type": executor_type})
+                return
+            except ConfigValidationError as error:
+                accepted = executor_cls.ExecutorOptions.get_config_names()
+                errors.append((accepted.issuperset(config), error))
+        raise next(
+            (error for accepts_keys, error in errors if accepts_keys), errors[0][1]
+        )
 
 
 def _stop_coverage():

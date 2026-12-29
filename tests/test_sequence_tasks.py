@@ -299,3 +299,75 @@ def test_sequence_with_invalid_content(
     assert result.code == 1
     assert f"Error: Invalid task 'seq'\n     | {expected_error}\n" in result.capture
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "executor",
+    ['"simple"', '{ type = "simple" }', "{}"],
+    ids=["string", "table", "empty_table"],
+)
+def test_sequence_rejects_executor(temp_pyproject, run_poe, executor):
+    """
+    A sequence task doesn't run in an executor, so it may not set one
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.seq]
+        sequence = [{{ cmd = "poe_test_echo hi" }}]
+        executor = {executor}
+        """)
+    result = run_poe("seq", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'seq'\n"
+        "     | Option 'executor' is not supported by this task type\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "subtask",
+    [
+        pytest.param('{ sequence = [{ cmd = "poe_test_echo hi" }]', id="sequence"),
+        pytest.param('{ parallel = [{ cmd = "poe_test_echo hi" }]', id="parallel"),
+        pytest.param(
+            '{ control = "poe_test_echo a", '
+            'switch = [{ case = "a", cmd = "poe_test_echo hi" }]',
+            id="switch",
+        ),
+    ],
+)
+def test_sequence_rejects_executor_on_inline_composite_subtask(
+    temp_pyproject, run_poe, subtask
+):
+    """
+    A composite task defined inline within a sequence may not set an executor
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.seq]
+        sequence = [{subtask}, executor = "simple" }}]
+        """)
+    result = run_poe("seq", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'seq'\n"
+        "     | Failed to interpret subtask #0 in sequence\n"
+        "     | From: ConfigValidationError(\"Option 'executor' is not supported by "
+        'this task type")\n'
+    ) in result.capture
+    assert result.stdout == ""
+
+
+def test_sequence_inline_subtask_may_set_executor(temp_pyproject, run_poe):
+    """
+    A subtask of a sequence can still set its own executor
+    """
+    project_path = temp_pyproject("""
+        [tool.poe]
+        executor = { type = "virtualenv", location = "no_such_venv" }
+
+        [tool.poe.tasks.seq]
+        sequence = [{ cmd = "poe_test_echo active=${POE_ACTIVE}", executor = "simple" }]
+        """)
+    result = run_poe("seq", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "active=simple\n"

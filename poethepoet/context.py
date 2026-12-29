@@ -6,7 +6,8 @@ import re
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from .exceptions import ExecutionError
+from .config.primitives import ExecutorConfig
+from .exceptions import ConfigValidationError, ExecutionError
 from .executor import PoeExecutor
 from .io import PoeIO
 from .shutdown import ShutdownManager
@@ -271,23 +272,46 @@ class RunContext:
         - the task level executor option
         - the group level executor option
         - the global level executor option
+
+        The most specific of these that sets a type decides which executor is used,
+        and config for any other type is left out. Config that doesn't set a type just
+        adds to whichever executor that is. If it has an option that executor doesn't
+        support, the option is dropped when a more specific level picked the type, and
+        is an error otherwise.
         """
 
         assert self.ui
 
-        # Any config that explicitly contradicts the final type will be ignored
-        final_type: str = (
-            self.ui["executor"]
-            or (task_level_config or {}).get("type")
-            or (group_level_config or {}).get("type")
-            or self.config.executor["type"]
+        cli_type = cast("str | None", self.ui["executor"])
+        layers = [
+            self.config.executor,
+            group_level_config,
+            task_level_config,
+            ExecutorConfig({"type": cli_type}, source="--executor")
+            if cli_type
+            else None,
+        ]
+        # Where each layer came from, so messages can say
+        sources = [
+            getattr(layer_config, "source", None) or fallback
+            for layer_config, fallback in zip(
+                layers,
+                ("the project", "the task's group", "the task", "--executor"),
+                strict=True,
+            )
+        ]
+        type_level, declared_type = max(
+            (level, layer_config["type"])
+            for level, layer_config in enumerate(layers)
+            if layer_config and layer_config.get("type")
         )
 
         # Resolve the final_type and executor class to get its options schema
-        executor_cls = PoeExecutor.resolve_implementation(self, final_type)
+        executor_cls = PoeExecutor.resolve_implementation(self, declared_type)
         assert executor_cls.__key__
         final_type = executor_cls.__key__
         options_cls = executor_cls.ExecutorOptions
+        accepted_options = options_cls.get_config_names()
 
         executor_options = cast("list[tuple[str,str]]", self.ui["executor_options"])
         cli_config: dict[str, str | bool | list[str | bool]] = {}
@@ -305,25 +329,48 @@ class RunContext:
             else:
                 cli_config[opt] = value
 
-        if self.ui["executor"]:
-            cli_config["type"] = cast("str", self.ui["executor"])
+        type_note = (
+            "chosen by auto"
+            if declared_type == "auto"
+            else f"set by {sources[type_level]}"
+        )
 
+        if cli_type:
+            cli_config["type"] = cli_type
+        # The --executor-opt values always apply, so they replace the --executor layer
+        layers[3] = ExecutorConfig(cli_config, source="--executor-opt")
+        sources[3] = "--executor-opt"
         result: dict[str, str | bool | list[str | bool]] = {"type": final_type}
-        if self.config.executor["type"] == final_type:
-            result.update(self.config.executor)
-        if (
-            group_level_config
-            and group_level_config.get("type", final_type) == final_type
+        for level, (source, layer_config) in enumerate(
+            zip(sources, layers, strict=True)
         ):
-            result.update(group_level_config)
-        if (
-            task_level_config
-            and task_level_config.get("type", final_type) == final_type
-        ):
-            result.update(task_level_config)
-
-        # Always take CLI overrides from --executor or --executor-opt
-        result.update(cli_config)
+            if not layer_config:
+                continue
+            layer_type = layer_config.get("type")
+            if layer_type is not None and layer_type != final_type and level < 3:
+                # Any config that explicitly contradicts the final type will be ignored
+                continue
+            for option, option_value in layer_config.items():
+                if option == "type" or option in accepted_options:
+                    result[option] = option_value
+                elif (
+                    layer_type is None
+                    and declared_type != "auto"
+                    and type_level > level
+                ):
+                    # A more specific level picked a type that doesn't support
+                    # this option, so skip it
+                    self.ui.io.print_debug(
+                        f" . Ignoring executor option {option!r} from {source}, "
+                        f"since executor type {final_type!r} ({type_note}) "
+                        "doesn't take it",
+                        message_verbosity=1,
+                    )
+                else:
+                    raise ConfigValidationError(
+                        f"Invalid executor config from {source} for executor type "
+                        f"{final_type!r} ({type_note}): Unrecognized option {option!r}"
+                    )
 
         return result
 

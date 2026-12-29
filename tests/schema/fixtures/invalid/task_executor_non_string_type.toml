@@ -1,0 +1,7 @@
+# expected_error: Invalid option 'executor': Option 'type' must have a value of type: str
+[tool.poe.tasks.ok]
+cmd = "echo ok"
+
+[tool.poe.tasks.bad]
+cmd = "echo bad"
+executor = { type = ["simple"] }

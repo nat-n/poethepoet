@@ -6,13 +6,14 @@ from ..exceptions import ConfigValidationError, ExecutionError
 from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, MutableMapping
+    from collections.abc import Mapping, MutableMapping, Sequence
 
     from ..config import ConfigPartition, PoeConfig
     from ..config.partition import GroupConfig
     from ..context import RunContext
     from ..env.task_env import TaskEnv
     from ..executor.task_run import PoeTaskRun
+    from ..options.annotations import Disinherited
     from .base import TaskSpecFactory
 
 
@@ -32,6 +33,12 @@ class SwitchTask(PoeTask):
     __content_type__: ClassVar[type] = list
 
     class TaskOptions(PoeTask.TaskOptions):
+        # A switch task never runs in an executor itself, and its subtasks don't
+        # inherit one from it, so reject the option rather than ignore it.
+        executor: Disinherited[
+            Mapping[str, str | Sequence[str] | bool] | str | None
+        ] = None
+
         control: str | dict
         """
         A required definition for a task to be executed to determine which case

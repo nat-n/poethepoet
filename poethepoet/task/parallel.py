@@ -10,7 +10,7 @@ from ..executor.task_run import PoeTaskRun, PoeTaskRunError
 from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Sequence
+    from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 
     from ..config import ConfigPartition, PoeConfig
     from ..config.partition import GroupConfig
@@ -71,6 +71,12 @@ class ParallelTask(PoeTask):
         # A parallel task's output cannot be captured; disinherit the option so
         # it is rejected during config parsing and omitted from the schema.
         capture_stdout: Disinherited[str | None] = None
+
+        # A parallel task never runs in an executor itself, and its subtasks don't
+        # inherit one from it, so reject the option rather than ignore it.
+        executor: Disinherited[
+            Mapping[str, str | Sequence[str] | bool] | str | None
+        ] = None
 
         ignore_fail: Literal[True, False, "return_zero", "return_non_zero"] = False
         """
@@ -174,7 +180,7 @@ class ParallelTask(PoeTask):
                     )
                 except PoeException as error:
                     raise ConfigValidationError(
-                        f"Failed to interpret subtask #{index + 1} in parallel",
+                        f"Failed to interpret subtask #{index} in parallel",
                         task_name=self.name,
                     ) from error
 

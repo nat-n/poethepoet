@@ -82,7 +82,12 @@ class TaskSpecFactory:
                     task_name=task_name,
                 )
             return self.create(
-                task_name, task_type, task_def, source=parent.source, parent=parent
+                task_name,
+                task_type,
+                task_def,
+                source=parent.source,
+                parent=parent,
+                group=parent.group,
             )
 
         if task_name not in self.__cache:
@@ -260,6 +265,10 @@ class PoeTask(metaclass=MetaPoeTask):
             """
             Validation rules that don't require any extra context go here.
             """
+            if (executor := self.get("executor")) is not None:
+                from ..executor import PoeExecutor
+
+                PoeExecutor.validate_partial_config(executor, option="executor")
 
         @classmethod
         def normalize(
@@ -309,6 +318,13 @@ class PoeTask(metaclass=MetaPoeTask):
             self.group = group
 
         def _parse_options(self, task_def: dict[str, Any]) -> PoeTask.TaskOptions:
+            if "executor" in task_def:
+                from ..config.primitives import ExecutorConfig
+
+                executor = ExecutorConfig.wrap(
+                    task_def["executor"], f"task {self.name!r}"
+                )
+                task_def = {**task_def, "executor": executor}
             try:
                 return next(  # type: ignore[return-value]
                     self.task_type.TaskOptions.parse(

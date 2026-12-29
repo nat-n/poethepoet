@@ -501,6 +501,51 @@ def test_switch_case_without_task_type(temp_pyproject, run_poe):
 
 
 @pytest.mark.parametrize(
+    "executor",
+    ['"simple"', '{ type = "simple" }', "{}"],
+    ids=["string", "table", "empty_table"],
+)
+def test_switch_rejects_executor(temp_pyproject, run_poe, executor):
+    """
+    A switch task doesn't run in an executor, so it may not set one
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.sw]
+        control = "poe_test_echo a"
+        switch = [{{ case = "a", cmd = "poe_test_echo hi" }}]
+        executor = {executor}
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'sw'\n"
+        "     | Option 'executor' is not supported by this task type\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+def test_switch_rejects_executor_on_inline_composite_case(temp_pyproject, run_poe):
+    """
+    A composite case task defined inline within a switch may not set an executor
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.sw]
+        control = "poe_test_echo a"
+        [[tool.poe.tasks.sw.switch]]
+        case = "a"
+        sequence = [{ cmd = "poe_test_echo hi" }]
+        executor = "simple"
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'sw[a]'\n"
+        "     | Option 'executor' is not supported by this task type\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
     "case",
     [
         pytest.param('sequence = [{ cmd = "poe_test_echo hi" }]', id="sequence"),

@@ -12,8 +12,6 @@ obsolete entries surface as XPASS failures.
 
 Spec §7 — Cross-cutting runtime rules that JSON Schema cannot express:
   - deps references to real task names
-  - switch control-task type restrictions
-  - ref task's "no executor" rule
   - args cross-argument constraints
 
 Runtime lazy validation (not a spec §7 issue, but a structural reality):

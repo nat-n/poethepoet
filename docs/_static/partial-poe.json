@@ -934,7 +934,6 @@
         },
         "env": { "$ref": "#/definitions/env_option" },
         "envfile": { "$ref": "#/definitions/envfile_option" },
-        "executor": { "$ref": "#/definitions/executor_task_option" },
         "help": {
           "description": "Help text to be displayed next to the task name in the documentation when\npoe is run without specifying a task.",
           "type": "string"
@@ -1072,7 +1071,6 @@
         },
         "env": { "$ref": "#/definitions/env_option" },
         "envfile": { "$ref": "#/definitions/envfile_option" },
-        "executor": { "$ref": "#/definitions/executor_task_option" },
         "help": {
           "description": "Help text to be displayed next to the task name in the documentation when\npoe is run without specifying a task.",
           "type": "string"
@@ -1538,7 +1536,6 @@
         },
         "env": { "$ref": "#/definitions/env_option" },
         "envfile": { "$ref": "#/definitions/envfile_option" },
-        "executor": { "$ref": "#/definitions/executor_task_option" },
         "help": {
           "description": "Help text to be displayed next to the task name in the documentation when\npoe is run without specifying a task.",
           "type": "string"
@@ -1652,7 +1649,6 @@
         },
         "env": { "$ref": "#/definitions/env_option" },
         "envfile": { "$ref": "#/definitions/envfile_option" },
-        "executor": { "$ref": "#/definitions/executor_task_option" },
         "help": {
           "description": "Help text to be displayed next to the task name in the documentation when\npoe is run without specifying a task.",
           "type": "string"
@@ -1991,7 +1987,6 @@
         },
         "env": { "$ref": "#/definitions/env_option" },
         "envfile": { "$ref": "#/definitions/envfile_option" },
-        "executor": { "$ref": "#/definitions/executor_task_option" },
         "help": {
           "description": "Help text to be displayed next to the task name in the documentation when\npoe is run without specifying a task.",
           "type": "string"
@@ -2135,7 +2130,6 @@
         },
         "env": { "$ref": "#/definitions/env_option" },
         "envfile": { "$ref": "#/definitions/envfile_option" },
-        "executor": { "$ref": "#/definitions/executor_task_option" },
         "help": {
           "description": "Help text to be displayed next to the task name in the documentation when\npoe is run without specifying a task.",
           "type": "string"

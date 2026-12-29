@@ -32,7 +32,7 @@ class RefTask(PoeTask):
             """
             Validation rules that don't require any extra context go here.
             """
-            if self.executor:
+            if self.executor is not None:
                 raise ConfigValidationError(
                     "Option 'executor' cannot be set on a ref task"
                 )

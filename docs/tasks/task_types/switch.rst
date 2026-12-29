@@ -27,7 +27,7 @@ If the selected case task fails then the switch task fails too, with the same er
 Available task options
 ----------------------
 
-``switch`` tasks support all of the :doc:`standard task options <../options>` with the exception of ``use_exec``.
+``switch`` tasks support all of the :doc:`standard task options <../options>` with the exception of ``use_exec`` and ``executor``.
 
 The following options are also accepted:
 

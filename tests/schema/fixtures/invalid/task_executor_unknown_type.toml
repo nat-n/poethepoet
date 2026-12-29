@@ -1,0 +1,7 @@
+# expected_error: Invalid option 'executor': Unknown executor type: 'nope'
+[tool.poe.tasks.ok]
+cmd = "echo ok"
+
+[tool.poe.tasks.bad]
+cmd = "echo bad"
+executor = { type = "nope" }

@@ -57,6 +57,16 @@ def test_disinherited_field_rejected_by_parse():
     assert parsed.keep == 1
 
 
+def test_get_returns_default_for_disinherited_field():
+    """
+    Getting a disinherited option gives its declared default, or the default
+    passed to get, as for an option that isn't set.
+    """
+    parsed = next(DisinheritSub.parse({"keep": 1}))
+    assert parsed.get("drop") is None
+    assert parsed.get("drop", "fallback") == "fallback"
+
+
 def test_get_fields_memoized_per_class():
     """
     get_fields caches per class: repeated calls return the same object (so
