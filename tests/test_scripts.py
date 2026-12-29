@@ -1,7 +1,6 @@
 import os
 import sys
 from pathlib import Path
-from shutil import rmtree
 
 import pytest
 
@@ -25,11 +24,8 @@ _test_file_tree = {
 
 
 @pytest.fixture
-def test_file_tree_dir(poe_project_path):
-    path = poe_project_path / "tests" / "temp" / "rm_test"
-    path.mkdir(parents=True, exist_ok=True)
-    yield path
-    rmtree(path)
+def test_file_tree_dir(tmp_path):
+    return tmp_path
 
 
 @pytest.fixture
@@ -47,7 +43,7 @@ def test_file_tree_nodes(test_file_tree_dir):
 
 
 @pytest.fixture
-def test_dir_structure(test_file_tree_dir, test_file_tree_nodes):
+def test_dir_structure(test_file_tree_dir, test_file_tree_nodes, monkeypatch):
     """
     Stage a temporary directory structure full of files so we can delete some of them
     """
@@ -58,13 +54,8 @@ def test_dir_structure(test_file_tree_dir, test_file_tree_nodes):
         else:
             path.mkdir(parents=True, exist_ok=True)
 
-    cwd = Path.cwd()
-    os.chdir(test_file_tree_dir)
-
-    try:
-        yield test_file_tree_dir
-    finally:
-        os.chdir(cwd)
+    monkeypatch.chdir(test_file_tree_dir)
+    return test_file_tree_dir
 
 
 def test_rm_dry_mode(test_dir_structure, capsys, test_file_tree_nodes):
