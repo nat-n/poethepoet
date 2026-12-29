@@ -87,7 +87,7 @@ tests/
 - Most fixtures are kept in `tests/conftest.py`, unless they are specialised to testing only one area
 - Fixture projects should be kept scoped to a single domain of functionality to test; prefer adding a new fixture project over expanding an unrelated one.
 - The `run_poe` fixture should be preferred for new functional tests for performance reasons, unless there is some aspect of the test that benefits from running the poe cli in its own project, in which case `run_poe_subproc` must be used. Running poe in a subprocess offers better isolation, and CLI semantics. `run_poe_main` may also be used to exercise the cli entrypoint within the current project.
-- If a test requires creating an isolated venv then `use_venv` can be used. This fixture is slow so should be used sparingly.
+- If a test requires creating an isolated venv then `use_venv` or `use_virtualenv` can be used. Installing packages into a venv is slow so should be done sparingly. Pass `with_pip=False` if the test doesn't need any, to create the venv almost instantly.
 
 ## Debugging zsh completion
 

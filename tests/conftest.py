@@ -460,8 +460,14 @@ def esc_prefix(is_windows):
 def install_into_virtualenv():
     def install_into_virtualenv(location: Path, contents: list[str]):
         venv = Virtualenv(location)
+        # uv is much faster than pip, but it's not required for running the tests
+        installer = (
+            (uv_path, "pip", "install", "--python", str(location))
+            if (uv_path := shutil.which("uv"))
+            else (venv.resolve_executable("pip"), "install")
+        )
         install_proc = Popen(
-            (venv.resolve_executable("pip"), "install", *contents),
+            (*installer, *contents),
             env=venv.get_env_vars(os.environ),
             stdout=PIPE,
             stderr=PIPE,
@@ -483,6 +489,7 @@ def use_venv(install_into_virtualenv):
         location: Path,
         contents: list[str] | None = None,
         require_empty: bool = False,
+        with_pip: bool = True,
     ):
         did_exist = location.is_dir()
         assert not require_empty or not did_exist, (
@@ -494,7 +501,7 @@ def use_venv(install_into_virtualenv):
             # create new venv
             venv.EnvBuilder(
                 symlinks=True,
-                with_pip=True,
+                with_pip=with_pip,
             ).create(str(location))
 
             if contents:
@@ -517,6 +524,7 @@ def use_virtualenv(install_into_virtualenv):
         location: Path,
         contents: list[str] | None = None,
         require_empty: bool = False,
+        with_pip: bool = True,
     ):
         did_exist = location.is_dir()
         assert not require_empty or not did_exist, (
@@ -530,7 +538,8 @@ def use_virtualenv(install_into_virtualenv):
 
         try:
             # create new virtualenv
-            virtualenv.cli_run([str(location)])
+            pip_args = () if with_pip else ("--without-pip",)
+            virtualenv.cli_run([str(location), *pip_args])
 
             if contents:
                 install_into_virtualenv(location, contents)
