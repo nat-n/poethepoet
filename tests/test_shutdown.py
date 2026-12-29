@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import gc
 import os
 import signal
@@ -10,6 +11,7 @@ from typing import Any, cast
 
 import pytest
 
+from poethepoet.executor import task_run
 from poethepoet.io import PoeIO
 from poethepoet.shutdown import ShutdownManager, signal_shutdown, stop_process
 
@@ -295,9 +297,34 @@ def test_task_killed_by_signal_exits_with_128_plus_signum(run_poe, temp_pyprojec
     assert result.code == 128 + signal.SIGTERM
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
+def _fail_once_exists(path) -> str:
+    """
+    An inline task that fails with exit code 3 once the given file exists, i.e. once the
+    subtask that a test expects to be aborted is ready for it.
+    """
+    path_str = str(path).replace("\\", "/")
+    return f"""{{ interpreter = "python", shell = '''
+import os, sys, time
+while not (os.path.exists("{path_str}") and os.path.getsize("{path_str}")):
+    time.sleep(0.01)
+sys.exit(3)
+''' }}"""
+
+
+@pytest.fixture
+def fast_escalation(monkeypatch):
+    """
+    Escalate quickly from interrupting a subtask to killing it when a task is aborted
+    """
+    monkeypatch.setattr(
+        task_run,
+        "stop_process",
+        functools.partial(stop_process, escalation_interval_s=0.05),
+    )
+
+
 def test_parallel_abort_stops_processes_started_by_subtasks(
-    run_poe_subproc, temp_pyproject, tmp_path, delay_factor
+    run_poe, temp_pyproject, tmp_path
 ):
     """
     Aborting a parallel task also stops processes started by its subtasks, which
@@ -315,18 +342,18 @@ def test_parallel_abort_stops_processes_started_by_subtasks(
         grandchild = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(60)"]
         )
+        print("started", flush=True)
         with open("{pid_file_str}", "w") as pid_file:
             pid_file.write(str(grandchild.pid))
-        print("started", flush=True)
         time.sleep(60)
         '''
 
         [tool.poe.tasks.aborted]
-        parallel = ["spawner", {{ cmd = "poe_test_fail {1000 * delay_factor} 3" }}]
+        parallel = ["spawner", {_fail_once_exists(pid_file)}]
         """)
 
     start_time = time.monotonic()
-    result = run_poe_subproc("aborted", cwd=project_path, timeout=60)
+    result = run_poe("aborted", cwd=project_path)
 
     assert result.code == 3
     assert result.stdout == "spawner | started\n"
@@ -337,15 +364,15 @@ def test_parallel_abort_stops_processes_started_by_subtasks(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal handlers")
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_parallel_abort_interrupts_subtasks_like_ctrl_c(
-    run_poe_subproc, temp_pyproject, tmp_path, delay_factor
+    run_poe, temp_pyproject, tmp_path
 ):
     """
     Subtasks stopped by an abort are interrupted as by ctrl+c, giving them a chance
     to exit gracefully, and are interrupted only once.
     """
     log_file = tmp_path / "interrupts.log"
+    ready_file = tmp_path / "ready"
     project_path = temp_pyproject(f"""
         [tool.poe.tasks.graceful]
         interpreter = "python"
@@ -356,15 +383,16 @@ def test_parallel_abort_interrupts_subtasks_like_ctrl_c(
                 log.write("interrupted\\n")
             sys.exit(130)
         signal.signal(signal.SIGINT, on_interrupt)
-        print("ready", flush=True)
+        with open("{ready_file}", "w") as ready:
+            ready.write("ready")
         time.sleep(60)
         '''
 
         [tool.poe.tasks.aborted]
-        parallel = ["graceful", {{ cmd = "poe_test_fail {1000 * delay_factor} 3" }}]
+        parallel = ["graceful", {_fail_once_exists(ready_file)}]
         """)
 
-    result = run_poe_subproc("aborted", cwd=project_path, timeout=30)
+    result = run_poe("aborted", cwd=project_path)
 
     assert result.code == 3
     assert log_file.read_text() == "interrupted\n"
@@ -395,9 +423,8 @@ def _background_job_ignoring_interrupts(pid_file):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_parallel_abort_stops_background_jobs_that_ignore_interrupts(
-    run_poe_subproc, temp_pyproject, tmp_path, delay_factor
+    run_poe, temp_pyproject, tmp_path, fast_escalation
 ):
     pid_file = tmp_path / "background.pid"
     project_path = temp_pyproject(f"""
@@ -408,10 +435,10 @@ def test_parallel_abort_stops_background_jobs_that_ignore_interrupts(
         '''
 
         [tool.poe.tasks.aborted]
-        parallel = ["background", {{ cmd = "poe_test_fail {1000 * delay_factor} 3" }}]
+        parallel = ["background", {_fail_once_exists(pid_file)}]
         """)
 
-    result = run_poe_subproc("aborted", cwd=project_path, timeout=30)
+    result = run_poe("aborted", cwd=project_path)
 
     assert result.code == 3
     # It would otherwise keep running for 30s
@@ -479,7 +506,10 @@ def _start_task_and_wait_for_pid_file(run_poe_subproc_handle, project_path, pid_
             "ignore_fail = true",
             signal.SIGINT,
         ),
-        ('parallel = ["hang", "hang"]', signal.SIGINT),
+        (
+            'parallel = ["hang", { cmd = "poe_test_delayed_echo 60000 done" }]',
+            signal.SIGINT,
+        ),
         ('parallel = ["hang"]\nignore_fail = true', signal.SIGINT),
         ('ref = "hang"\nignore_fail = true', signal.SIGINT),
         ('cmd = "poe_test_echo after"\ndeps = ["hang"]', signal.SIGINT),

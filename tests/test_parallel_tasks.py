@@ -13,38 +13,81 @@ def format_parallel_prefix(task_name: str, prefix_max: int = 16) -> str:
     return f"{task_name} | "
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
-def test_parallel_task_parallelism(run_poe_subproc, delay_factor):
-    base = 50 * delay_factor
-    d0, d1, d2, d3, d4 = 0, base, 2 * base, 3 * base, 4 * base
-    result = run_poe_subproc(
-        "--ansi",
-        "sleep_sort",
-        str(d0),
-        str(d1),
-        str(d2),
-        str(d3),
-        str(d4),
-        project="parallel",
-    )
+# A module for subtasks that synchronise with each other, or with the test, through files
+# in the project directory, so that tests don't depend on how long anything takes.
+# Waiting gives up eventually, so that a regression fails the test rather than hang it.
+STEPS_MODULE = """
+import sys, time
+from pathlib import Path
 
-    assert result.capture_lines == [
-        f"\x1b[37mPoe =>\x1b[0m \x1b[94mpoe_test_delayed_echo {d3} {d3}\x1b[0m",
-        f"\x1b[37mPoe =>\x1b[0m \x1b[94mpoe_test_delayed_echo {d0} {d0}\x1b[0m",
-        f"\x1b[37mPoe =>\x1b[0m \x1b[94mpoe_test_delayed_echo {d4} {d4}\x1b[0m",
-        f"\x1b[37mPoe =>\x1b[0m \x1b[94mpoe_test_delayed_echo {d2} {d2}\x1b[0m",
-        f"\x1b[37mPoe =>\x1b[0m \x1b[94mpoe_test_delayed_echo {d1} {d1}\x1b[0m",
+def run(*steps):
+    for step in steps:
+        action, _, value = step.partition(" ")
+        if action == "print":
+            print(value, flush=True)
+        elif action == "write":
+            print(value, end="", flush=True)
+        elif action == "signal":
+            Path(value).touch()
+        elif action == "exit":
+            sys.exit(int(value))
+        elif action == "wait":
+            deadline = time.monotonic() + 20
+            while not Path(value).exists():
+                if time.monotonic() > deadline:
+                    sys.exit(f"Gave up waiting for {value}")
+                time.sleep(0.01)
+        else:
+            sys.exit(f"Unknown step: {step}")
+"""
+
+
+@pytest.fixture
+def steps_project(temp_pyproject):
+    """
+    Return a function that creates a project whose tasks can run a series of steps, e.g.
+    script = "steps:run('print hello', 'signal ready', 'wait go', 'exit 1')"
+    """
+
+    def steps_project(project_tmpl: str):
+        project_path = temp_pyproject(project_tmpl)
+        (project_path / "steps.py").write_text(STEPS_MODULE)
+        return project_path
+
+    return steps_project
+
+
+def test_parallel_task_parallelism(run_poe_subproc_handle, steps_project):
+    """
+    Subtasks run at the same time, and each line of their output is forwarded as soon as
+    it's printed. Each subtask only prints when told to, which could never happen in this
+    order if they were run one after another.
+    """
+    subtasks = [
+        f"""{{ script = "steps:run('wait go-{index}', 'print {index}')" }}"""
+        for index in range(5)
     ]
-    assert result.stdout == (
-        f"\x1b[32msleep_sort[1]\x1b[0m | {d0}\n"
-        f"\x1b[35msleep_sort[4]\x1b[0m | {d1}\n"
-        f"\x1b[34msleep_sort[3]\x1b[0m | {d2}\n"
-        f"\x1b[31msleep_sort[0]\x1b[0m | {d3}\n"
-        f"\x1b[33msleep_sort[2]\x1b[0m | {d4}\n"
-    )
+    project_path = steps_project(f"""
+        [tool.poe.tasks.para]
+        parallel = [{", ".join(subtasks)}]
+        """)
+
+    handle = run_poe_subproc_handle("--ansi", "para", cwd=str(project_path))
+    lines = []
+    for index in (1, 4, 3, 0, 2):
+        (project_path / f"go-{index}").touch()
+        lines.append(handle.process.stdout.readline().decode().rstrip())
+
+    assert lines == [
+        "\x1b[32mpara[1]\x1b[0m | 1",
+        "\x1b[35mpara[4]\x1b[0m | 4",
+        "\x1b[34mpara[3]\x1b[0m | 3",
+        "\x1b[31mpara[0]\x1b[0m | 0",
+        "\x1b[33mpara[2]\x1b[0m | 2",
+    ]
+    assert handle.result().code == 0
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_parallel_task_with_redirected_outputs(run_poe, tests_temp_dir):
     result = run_poe("parallel_with_stdout_capture", project="parallel")
 
@@ -54,37 +97,38 @@ def test_parallel_task_with_redirected_outputs(run_poe, tests_temp_dir):
         "Poe <= poe_test_echo '3 going to the void'",
         "Poe => poe_test_echo '4 going to stdout 4'",
     ]
-    assert result.stdout == (
-        "parallel_with_s… | 1 going to stdout 1\n"
-        "parallel_with_s… | 4 going to stdout 4\n"
-    )
+    assert sorted(result.output_lines) == [
+        "parallel_with_s… | 1 going to stdout 1",
+        "parallel_with_s… | 4 going to stdout 4",
+    ]
     with tests_temp_dir.joinpath("captured2.txt").open("r") as f:
         assert f.read() == "2 going to file\n"
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
-def test_parallel_task_buffered_output_mode(
-    run_poe_subproc, temp_pyproject, delay_factor
-):
-    slow_delay = 80 * delay_factor
-    fast_delay = 20 * delay_factor
-    project_path = temp_pyproject(f"""
-            [tool.poe.tasks.buffered]
-            parallel = [
-              {{ shell = "poe_test_echo slow-1 && poe_test_delayed_echo {slow_delay} slow-2" }},
-              {{ shell = "poe_test_delayed_echo {fast_delay} fast-1 && poe_test_delayed_echo {fast_delay} fast-2" }},
-            ]
-            output_mode = "buffer"
+def test_parallel_task_buffered_output_mode(run_poe_subproc_handle, steps_project):
+    """
+    The output of a subtask is held back until it finishes, so the output of a subtask
+    that finishes first comes first, even if the other one started printing before it
+    """
+    project_path = steps_project("""
+        [tool.poe.tasks.buffered]
+        parallel = [
+          { script = "steps:run('print slow-1', 'signal started', 'wait go', 'print slow-2')" },
+          { script = "steps:run('wait started', 'print fast-1', 'print fast-2')" },
+        ]
+        output_mode = "buffer"
         """)
 
-    result = run_poe_subproc("buffered", cwd=project_path)
+    handle = run_poe_subproc_handle("buffered", cwd=str(project_path))
+    stdout = handle.process.stdout
+    first_lines = [stdout.readline().decode().rstrip() for _ in range(2)]
+    (project_path / "go").touch()
 
-    assert result.stdout == (
-        "buffered[1] | fast-1\n"
-        "buffered[1] | fast-2\n"
-        "buffered[0] | slow-1\n"
-        "buffered[0] | slow-2\n"
-    )
+    assert first_lines == ["buffered[1] | fast-1", "buffered[1] | fast-2"]
+    assert stdout.read().decode().splitlines() == [
+        "buffered[0] | slow-1",
+        "buffered[0] | slow-2",
+    ]
 
 
 def test_parallel_task_buffered_output_flushes_on_failure(
@@ -115,81 +159,56 @@ def test_parallel_task_buffered_output_flushes_on_failure(
     assert result.code == 3
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
-def test_parallel_task_buffered_output_flushes_on_cancellation(
-    run_poe_subproc, temp_pyproject, delay_factor
-):
-    # One subtask buffers a line then blocks; a sibling fails, aborting the group
-    # and cancelling the blocked subtask. Its already-buffered output must still
-    # be flushed (the "or is cancelled" promise), rather than being swallowed.
-    abort_delay = 0.2 * delay_factor
-    project_path = temp_pyproject(f"""
-            [tool.poe.tasks.buffered_cancelled]
-            parallel = [
-              {{ shell = "import time; print('cancelled-output', flush=True); time.sleep(10)", interpreter = "python" }},
-              {{ shell = "import time, sys; time.sleep({abort_delay}); sys.exit(7)", interpreter = "python" }},
-            ]
-            output_mode = "buffer"
+def test_parallel_task_buffered_output_flushes_on_cancellation(run_poe, steps_project):
+    # One subtask buffers a line then blocks; a sibling fails, aborting the group,
+    # which stops the blocked subtask. Its already-buffered output must still be
+    # flushed (the "or is cancelled" promise), rather than being swallowed.
+    project_path = steps_project("""
+        [tool.poe.tasks.cancelled]
+        parallel = [
+          { script = "steps:run('print cancelled-output', 'signal printed', 'wait forever')" },
+          { script = "steps:run('wait printed', 'exit 7')" },
+        ]
+        output_mode = "buffer"
         """)
 
-    result = run_poe_subproc("buffered_cancelled", cwd=project_path, timeout=15)
+    result = run_poe("cancelled", cwd=project_path)
 
-    # The cancelled subtask's buffered line is flushed; the failing sibling
-    # produces no stdout, so this is the entire output.
-    assert result.stdout == (
-        f"{format_parallel_prefix('buffered_cancelled[0]')}cancelled-output\n"
-    )
+    assert result.stdout == "cancelled[0] | cancelled-output\n"
     assert result.code == 7
     # The abort is attributed to the failing sibling [1], not the cancelled [0].
-    assert (
-        "Warning: Parallel subtask 'buffered_cancelled[1]' "
-        "failed with non-zero exit status" in result.capture_lines
-    )
-    assert (
-        "Error: Parallel task 'buffered_cancelled' aborted after failed subtask "
-        "'buffered_cancelled[1]'" in result.capture_lines
-    )
+    assert result.capture_lines[-2:] == [
+        "Warning: Parallel subtask 'cancelled[1]' failed with non-zero exit status",
+        "Error: Parallel task 'cancelled' aborted after failed subtask 'cancelled[1]'",
+    ]
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_parallel_task_buffered_output_flushes_large_buffers_by_line(
-    run_poe_subproc_handle, temp_pyproject
+    run_poe_subproc_handle, steps_project
 ):
     line_size = 40
-    project_path = temp_pyproject(f"""
-            [tool.poe.tasks.buffered_large]
-            parallel = [
-              {{ shell = "import time; print('A' * {line_size}, flush=True); time.sleep(0.2); print('B' * {line_size}, flush=True); time.sleep(1.0); print('C' * {line_size}, flush=True)", interpreter = "python" }},
-            ]
-            output_mode = "buffer"
+    project_path = steps_project(f"""
+        [tool.poe.tasks.large]
+        parallel = [
+          {{ script = "steps:run('print ' + 'A' * {line_size}, 'print ' + 'B' * {line_size}, 'wait go', 'print ' + 'C' * {line_size})" }},
+        ]
+        output_mode = "buffer"
         """)
 
-    expected_prefix = format_parallel_prefix("buffered_large[0]")
-    first_output_line = f"{expected_prefix}{'A' * line_size}\n"
-    expected_output = first_output_line + (
-        f"{expected_prefix}{'B' * line_size}\n{expected_prefix}{'C' * line_size}\n"
-    )
-
     handle = run_poe_subproc_handle(
-        "buffered_large",
-        cwd=str(project_path),
-        env=BUFFER_LIMIT_OVERRIDE_ENV,
+        "large", cwd=str(project_path), env=BUFFER_LIMIT_OVERRIDE_ENV
     )
     stdout = handle.process.stdout
-    assert stdout is not None
+    # The first lines are flushed once the buffer crosses the limit, before the task
+    # finishes, which it can only do once it's told to go on.
+    first_lines = [stdout.readline().decode().rstrip() for _ in range(2)]
+    (project_path / "go").touch()
 
-    # The first line is flushed once the buffer crosses the limit, before the
-    # task finishes — so the process is still running when it arrives.
-    first_line = stdout.readline().decode(errors="ignore").replace("\r\n", "\n")
-    assert first_line == first_output_line
-    assert handle.process.poll() is None
-
-    # Drain the remainder from the same buffered reader. Mixing readline() with
-    # result()/communicate() drops lines that readline already buffered when
-    # several are flushed in a single write.
-    remaining = stdout.read().decode(errors="ignore").replace("\r\n", "\n")
-    handle.process.wait(timeout=10)
-    assert first_line + remaining == expected_output
+    assert first_lines == [
+        f"large[0] | {'A' * line_size}",
+        f"large[0] | {'B' * line_size}",
+    ]
+    assert stdout.read().decode().splitlines() == [f"large[0] | {'C' * line_size}"]
 
 
 def test_parallel_task_buffered_long_complete_line_emitted_whole(
@@ -253,35 +272,40 @@ def test_parallel_task_streaming_long_complete_line_emitted_whole(
 
 
 def test_parallel_task_oversized_line_does_not_corrupt_sibling(
-    run_poe_subproc, temp_pyproject
+    run_poe_subproc_handle, steps_project
 ):
-    # Wrapping a >limit line must never weld a sibling's prefixed line onto a
-    # partial flush. Task A builds a >limit line in spaced pieces (forcing many
-    # mid-line flushes); task B prints many marker lines throughout, so under the
-    # bug at least one is near-certain to land mid-flush and corrupt. No flaky
-    # rerun here: a correctness guard must fail deterministically under the bug.
-    marker_count = 12
-    project_path = temp_pyproject(f"""
-            [tool.poe.tasks.interleave]
-            parallel = [
-              {{ shell = "import sys,time; [ (sys.stdout.write('A'*20), sys.stdout.flush(), time.sleep(0.08)) for _ in range(15) ]; sys.stdout.write(chr(10))", interpreter = "python" }},
-              {{ shell = "import time; [ (print(f'B{{i}}', flush=True), time.sleep(0.1)) for i in range({marker_count}) ]", interpreter = "python" }},
-            ]
+    """
+    A line that exceeds the limit before it's finished is wrapped wherever it's flushed,
+    so that a line of output from a sibling can't get welded onto it. It is only warned
+    about once, regardless of how many segments it's split into.
+    """
+    size = BUFFER_LIMIT_OVERRIDE + 10
+    project_path = steps_project(f"""
+        [tool.poe.tasks.wrapped]
+        parallel = [
+          {{ script = "steps:run('write ' + 'A' * {size}, 'wait 2', 'write ' + 'A' * {size}, 'wait 4', 'print ')" }},
+          {{ script = "steps:run('wait 1', 'print B1', 'wait 3', 'print B2')" }},
+        ]
         """)
 
-    result = run_poe_subproc(
-        "interleave", cwd=project_path, env=BUFFER_LIMIT_OVERRIDE_ENV, timeout=15
+    handle = run_poe_subproc_handle(
+        "-v", "wrapped", cwd=str(project_path), env=BUFFER_LIMIT_OVERRIDE_ENV
     )
+    lines = []
+    for index in range(1, 5):
+        lines.append(handle.process.stdout.readline().decode().rstrip())
+        # Let the subtasks take turns to write their output
+        (project_path / str(index)).touch()
+    result = handle.result()
 
-    lines = result.stdout.splitlines()
-    prefix_a = format_parallel_prefix("interleave[0]")
-    prefix_b = format_parallel_prefix("interleave[1]")
-    # Every marker line survives intact on its own line, never welded into A's.
-    for index in range(marker_count):
-        assert f"{prefix_b}B{index}" in lines
-    # Every line begins with a recognized prefix — a prefix appearing mid-line
-    # (or a line with none) is the signature of the corruption.
-    assert all(line.startswith((prefix_a, prefix_b)) for line in lines)
+    assert lines == [
+        f"wrapped[0] | {'A' * size}",
+        "wrapped[1] | B1",
+        f"wrapped[0] | {'A' * size}",
+        "wrapped[1] | B2",
+    ]
+    assert result.code == 0
+    assert result.capture.count("it was wrapped") == 1
 
 
 def test_parallel_task_oversized_line_warns_only_when_verbose(
@@ -357,42 +381,54 @@ def test_parallel_task_buffered_output_with_prefix_disabled(
     assert result.stdout == "line-1\nline-2\n"
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
-def test_sequence_in_parallel_task(run_poe_subproc, delay_factor):
-    base = 250 * delay_factor
-    para_delay = 2 * base
-    seq_delay = base
-    result = run_poe_subproc(
-        "parallel_of_sequences", str(para_delay), str(seq_delay), project="parallel"
-    )
+def test_sequence_in_parallel_task(run_poe, steps_project):
+    """
+    A list within a parallel task is a sequence, which runs alongside its siblings: the
+    first subtask can't finish until the second task in the sequence has run
+    """
+    project_path = steps_project("""
+        [tool.poe.tasks.mixed]
+        parallel = [
+          { script = "steps:run('wait seq-ran', 'print para')" },
+          [
+            { script = "steps:run('print seq-1')" },
+            { script = "steps:run('print seq-2', 'signal seq-ran')" },
+          ],
+        ]
+        """)
 
-    assert result.capture_lines == [
-        f"Poe => poe_test_delayed_echo {para_delay} para1",
-        f"Poe => poe_test_delayed_echo {seq_delay} seq1",
-        "Poe => poe_test_echo seq2",
-    ]
-    assert result.stdout == (
-        "parallel_of_seq… | seq1\nparallel_of_seq… | seq2\nparallel_of_seq… | para1\n"
-    )
+    result = run_poe("mixed", cwd=project_path)
+
+    assert result.code == 0, result.capture
+    seq_lines = ["mixed[1][0] | seq-1", "mixed[1][1] | seq-2"]
+    assert [line for line in result.output_lines if "seq" in line] == seq_lines
+    assert sorted(result.output_lines) == ["mixed[0] | para", *seq_lines]
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
-def test_parallel_in_sequence_task(run_poe_subproc, delay_factor):
-    base = 50 * delay_factor
-    seq_delay = 2 * base
-    para_delay = base
-    result = run_poe_subproc(
-        "sequence_of_parallels", str(seq_delay), str(para_delay), project="parallel"
-    )
+def test_parallel_in_sequence_task(run_poe, steps_project):
+    """
+    A list within a sequence task is a parallel, which runs after the tasks before it
+    and is finished before the tasks after it: its first subtask can't finish until its
+    second one has run
+    """
+    project_path = steps_project("""
+        [tool.poe.tasks.mixed]
+        sequence = [
+          { cmd = "poe_test_echo first" },
+          [
+            { script = "steps:run('wait para-ran', 'print para-1')" },
+            { script = "steps:run('print para-2', 'signal para-ran')" },
+          ],
+          { cmd = "poe_test_echo last" },
+        ]
+        """)
 
-    assert result.capture_lines == [
-        f"Poe => poe_test_delayed_echo {seq_delay} seq1",
-        f"Poe => poe_test_delayed_echo {para_delay} para1",
-        "Poe => poe_test_echo para2",
-    ]
-    assert result.stdout == (
-        "seq1\nsequence_of_par… | para2\nsequence_of_par… | para1\n"
-    )
+    result = run_poe("mixed", cwd=project_path)
+
+    assert result.code == 0, result.capture
+    first, *parallel_lines, last = result.output_lines
+    assert (first, last) == ("first", "last")
+    assert sorted(parallel_lines) == ["mixed[1][0] | para-1", "mixed[1][1] | para-2"]
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=1)
@@ -1093,28 +1129,29 @@ def test_parallel_subtask_that_fails_to_start(run_poe, temp_pyproject, ignore_fa
         assert "sibling-output" not in result.stdout
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_cancelled_nested_parallel_reports_no_collateral_failures(
-    run_poe_subproc, temp_pyproject, delay_factor
+    run_poe, steps_project
 ):
     """
     When a parallel task is cancelled because its parent aborted, its subtasks are
     killed as a consequence, so they must not be reported as failures in their own
     right, which would happen if the cancelled task's failure handler outlived it.
     """
-    fail_delay = 300 * delay_factor
-    project_path = temp_pyproject(f"""
+    project_path = steps_project("""
         [tool.poe.tasks.inner]
         parallel = [
-          {{ cmd = "poe_test_delayed_echo 10000 inner-0" }},
-          {{ cmd = "poe_test_delayed_echo 10000 inner-1" }},
+          { script = "steps:run('signal inner-0', 'wait forever')" },
+          { script = "steps:run('signal inner-1', 'wait forever')" },
         ]
 
         [tool.poe.tasks.outer]
-        parallel = [{{ cmd = "poe_test_fail {fail_delay} 4" }}, "inner"]
+        parallel = [
+          { script = "steps:run('wait inner-0', 'wait inner-1', 'exit 4')" },
+          "inner",
+        ]
         """)
 
-    result = run_poe_subproc("outer", cwd=project_path, timeout=15)
+    result = run_poe("outer", cwd=project_path)
 
     assert result.code == 4
     assert result.stdout == ""
@@ -1243,10 +1280,9 @@ def test_parallel_failure_waits_for_subtask_output(
     assert result.output_lines == expected_output
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
 @pytest.mark.parametrize("fail", [False, True])
 def test_parallel_does_not_wait_for_output_held_open_by_a_detached_process(
-    run_poe_subproc, temp_pyproject, output_holder_pid_file, fail
+    run_poe, steps_project, output_holder_pid_file, fail
 ):
     """
     A process that a subtask started outside its process group can hold the subtask's
@@ -1255,22 +1291,24 @@ def test_parallel_does_not_wait_for_output_held_open_by_a_detached_process(
     import time
 
     pid_file = str(output_holder_pid_file).replace("\\", "/")
-    sibling = "poe_test_fail 500 3" if fail else "poe_test_echo other"
-    project_path = temp_pyproject(f"""
+    project_path = steps_project(f"""
+        [tool.poe.tasks.hold]
+        cmd = "poe_test_hold_output {pid_file} 30000"
+
         [tool.poe.tasks.held]
         parallel = [
-          {{ cmd = "poe_test_hold_output {pid_file} 30000" }},
-          {{ cmd = "{sibling}" }},
+          ["hold", {{ script = "steps:run('signal held')" }}],
+          {{ script = "steps:run('wait held', 'exit {3 if fail else 0}')" }},
         ]
         """)
 
     start_time = time.monotonic()
-    result = run_poe_subproc("held", cwd=project_path, timeout=60)
+    result = run_poe("held", cwd=project_path)
 
     # Far less than the detached process holds the output open for
     assert time.monotonic() - start_time < 20
     assert result.code == (3 if fail else 0)
-    assert "held[0] | started" in result.output_lines
+    assert result.output_lines == ["hold | started"]
 
 
 def test_parallel_task_exits_quietly_when_its_output_is_closed(

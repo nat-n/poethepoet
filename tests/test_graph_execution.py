@@ -543,7 +543,8 @@ def test_shared_dep_is_not_a_cycle(temp_pyproject, run_poe):
         """)
     result = run_poe("a", cwd=project_path)
     assert result.code == 0, result.capture
-    assert result.stdout == "d\nb\nc\na\n"
+    first, *middle, last = result.output_lines
+    assert (first, sorted(middle), last) == ("d", ["b", "c"], "a")
 
 
 def test_task_reused_with_different_args_is_not_a_cycle(temp_pyproject, run_poe):
