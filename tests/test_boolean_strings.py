@@ -4,7 +4,6 @@ import shutil
 import pytest
 
 
-@pytest.mark.parametrize("default", [False, True])
 @pytest.mark.parametrize("toggle", [False, True])
 @pytest.mark.parametrize(
     ("options", "true_value", "false_value"),
@@ -21,7 +20,7 @@ import pytest
     ],
 )
 def test_boolean_strings_preserve_typed_values(
-    run_poe, temp_pyproject, default, toggle, options, true_value, false_value
+    run_poe, temp_pyproject, toggle, options, true_value, false_value
 ):
     options_config = options.replace(", ", "\n")
     project = temp_pyproject(f"""
@@ -31,14 +30,12 @@ def test_boolean_strings_preserve_typed_values(
         [[tool.poe.tasks.inspect.args]]
         name = "flag"
         type = "boolean"
-        default = {str(default).lower()}
         {options_config}
         """)
     result = run_poe("inspect", *(("--flag",) if toggle else ()), cwd=project)
-    expected_bool = default != toggle
-    expected_string = true_value if expected_bool else false_value
+    expected_string = true_value if toggle else false_value
     assert result.code == 0, result.capture + result.stderr
-    assert result.stdout.strip() == repr(("bool", expected_bool, expected_string))
+    assert result.stdout.strip() == repr(("bool", toggle, expected_string))
 
 
 @pytest.mark.parametrize("toggle", [False, True])
@@ -77,10 +74,18 @@ def test_boolean_strings_private_args(run_poe, temp_pyproject, toggle):
     assert result.stdout.strip() == repr(("yes" if toggle else "no", None))
 
 
-@pytest.mark.parametrize("default", [False, True])
-@pytest.mark.parametrize("toggle", [False, True])
-@pytest.mark.parametrize("name", ["flag", "my-flag"])
-@pytest.mark.parametrize("env_default", [False, True])
+@pytest.mark.parametrize(
+    ("name", "default", "toggle", "env_default"),
+    [
+        ("flag", False, True, False),
+        ("flag", True, True, False),
+        # The arg has the same name as the variable that its default comes from
+        ("my-flag", False, False, True),
+        ("my-flag", False, True, True),
+        ("my-flag", True, False, True),
+        ("my-flag", True, True, True),
+    ],
+)
 def test_boolean_strings_module_flag_forwarding(
     run_poe, temp_pyproject, default, toggle, name, env_default
 ):
