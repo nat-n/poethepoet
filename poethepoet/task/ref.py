@@ -99,7 +99,7 @@ class RefTask(PoeTask):
             if option_name == "capture_stdout":
                 _seen = _seen or set()
                 if id(self) in _seen:
-                    # Part of a ref cycle, which can't be captured either way
+                    # Already visited in a ref cycle; the rest of the cycle decides
                     return True
                 _seen.add(id(self))
 

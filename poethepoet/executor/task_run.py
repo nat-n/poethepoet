@@ -453,9 +453,9 @@ class PoeTaskRun:
         while not self._finalized:
             await self._wait_for_update()
 
-        # Wait on these without taking on how they ended, so that cancelling the caller
-        # still takes effect, and so that a failed task run is fully stopped before
-        # its error is raised
+        # Wait on these without taking on how they ended, so that the shared future
+        # doesn't take on this task's error or cancellation, and so that a failed task
+        # run is fully stopped before its error is raised
         await asyncio.wait([self.asyncio_task])
         for process in self._processes:
             await process.wait()

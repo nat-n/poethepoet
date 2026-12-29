@@ -102,6 +102,21 @@ RECURSIVE_CONFIGS = {
         """,
         "b",
     ),
+    "sink_of_ref_with_deps": (
+        # The recursing task is the sink of the task graph that the ref runs
+        """
+        [tool.poe.tasks.a]
+        sequence = ["b"]
+        deps = ["d"]
+
+        [tool.poe.tasks.b]
+        ref = "a"
+
+        [tool.poe.tasks.d]
+        cmd = "poe_test_echo d"
+        """,
+        "a",
+    ),
     "inline_ref_in_nested_parallel": (
         """
         [tool.poe.tasks.a]
@@ -121,7 +136,7 @@ def test_task_running_within_itself_fails_by_default(
     temp_pyproject, run_poe_subproc, tasks_config, recursive_task
 ):
     project_path = temp_pyproject(tasks_config)
-    result = run_poe_subproc("a", cwd=str(project_path), timeout=60)
+    result = run_poe_subproc("a", cwd=str(project_path), timeout=15)
     assert result.code == 1, result.capture
     assert (
         f"Error: Task {recursive_task!r} runs within itself, which exceeds the "
@@ -135,7 +150,7 @@ def test_recursion_error_is_the_only_output_of_a_ref(temp_pyproject, run_poe_sub
         [tool.poe.tasks.a]
         ref = "a"
         """)
-    result = run_poe_subproc("a", cwd=str(project_path), timeout=60)
+    result = run_poe_subproc("a", cwd=str(project_path), timeout=15)
     assert result.code == 1, result.capture
     assert result.capture == (
         "Error: Task 'a' runs within itself, which exceeds the max_recursion of 0\n"
@@ -153,12 +168,44 @@ def test_composite_task_reports_failure_after_recursion_error(
         [tool.poe.tasks.a]
         sequence = ["a"]
         """)
-    result = run_poe_subproc("a", cwd=str(project_path), timeout=60)
+    result = run_poe_subproc("a", cwd=str(project_path), timeout=15)
     assert result.code == 1, result.capture
     assert result.capture.startswith(
         "Error: Task 'a' runs within itself, which exceeds the max_recursion of 0\n"
         "Error: Sequence aborted after failed subtask 'a'\n"
     )
+
+
+def test_recursion_error_in_dry_run(temp_pyproject, run_poe_subproc):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.a]
+        sequence = [{ cmd = "poe_test_echo round" }, "a"]
+        """)
+    result = run_poe_subproc("-d", "a", cwd=str(project_path), timeout=15)
+    assert result.code == 1, result.capture
+    assert result.stdout == ""
+    assert (
+        "Error: Task 'a' runs within itself, which exceeds the max_recursion of 0\n"
+    ) in result.capture
+
+
+def test_sequence_ignoring_failures_continues_after_recursion_error(
+    temp_pyproject, run_poe_subproc
+):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.a]
+        sequence = ["loop", { cmd = "poe_test_echo after" }]
+        ignore_fail = true
+
+        [tool.poe.tasks.loop]
+        ref = "loop"
+        """)
+    result = run_poe_subproc("a", cwd=str(project_path), timeout=15)
+    assert result.code == 0, result.capture
+    assert result.stdout == "after\n"
+    assert (
+        "Error: Task 'loop' runs within itself, which exceeds the max_recursion of 0\n"
+    ) in result.capture
 
 
 def test_recursion_beyond_max_recursion_fails(temp_pyproject, run_poe_subproc):
@@ -169,7 +216,7 @@ def test_recursion_beyond_max_recursion_fails(temp_pyproject, run_poe_subproc):
         [tool.poe.tasks.a]
         sequence = [{ cmd = "poe_test_echo round" }, "a"]
         """)
-    result = run_poe_subproc("a", cwd=str(project_path), timeout=60)
+    result = run_poe_subproc("a", cwd=str(project_path), timeout=15)
     assert result.code == 1, result.capture
     assert result.stdout == "round\n" * 4
     assert (
@@ -213,7 +260,7 @@ def test_recursion_that_ends_runs_within_max_recursion(
         "def decrement():\n"
         "    Path('counter').write_text(str(int(Path('counter').read_text()) - 1))\n"
     )
-    result = run_poe_subproc("countdown", cwd=str(project_path), timeout=60)
+    result = run_poe_subproc("countdown", cwd=str(project_path), timeout=15)
     assert result.code == expected_code, result.capture
     if expected_code:
         assert (
