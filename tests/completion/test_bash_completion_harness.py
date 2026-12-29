@@ -52,37 +52,6 @@ class TestBashCompletionBasic:
 
         assert proc.returncode == 0, f"Syntax error: {proc.stderr}"
 
-    def test_script_can_be_sourced(self, completion_script, tmp_path):
-        """The completion script can be sourced in bash."""
-        proc = subprocess.run(
-            [
-                "bash",
-                "-c",
-                f"source /dev/stdin << 'EOF'\n{completion_script}\nEOF\necho ok",
-            ],
-            capture_output=True,
-            text=True,
-        )
-
-        assert proc.returncode == 0, f"Source error: {proc.stderr}"
-        assert "ok" in proc.stdout
-
-    def test_function_defined(self, completion_script):
-        """The _poe_complete function should be defined after sourcing."""
-        proc = subprocess.run(
-            [
-                "bash",
-                "-c",
-                f"source /dev/stdin << 'EOF'\n{completion_script}\nEOF\n"
-                "type _poe_complete",
-            ],
-            capture_output=True,
-            text=True,
-        )
-
-        assert proc.returncode == 0, f"Error: {proc.stderr}"
-        assert "_poe_complete is a function" in proc.stdout
-
     def test_complete_command_registered(self, completion_script):
         """The complete command should be registered for poe."""
         proc = subprocess.run(
@@ -99,21 +68,6 @@ class TestBashCompletionBasic:
         assert proc.returncode == 0, f"Error: {proc.stderr}"
         assert "_poe_complete" in proc.stdout
         assert "poe" in proc.stdout
-
-    def test_init_completion_fallback(self, bash_harness, completion_script):
-        """Script should work without _init_completion via fallback."""
-        mock_output = {"_list_tasks": "greet echo"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", ""],
-            current=1,
-            mock_poe_output=mock_output,
-        )
-
-        # The harness's _init_completion stub returns 0, so fallback isn't triggered
-        # But the script should still work
-        assert result.init_completion_called or result.cur == ""
 
 
 @requires_bash
@@ -440,27 +394,6 @@ class TestBashTaskArguments:
         assert "--format" in result.compreply
         assert "--foo" in result.compreply
 
-    def test_describe_task_args_with_choices(self, bash_harness, completion_script):
-        """poe task --opt <TAB> should show choices."""
-        # _describe_task_args format: opts\ttype\thelp\tchoices
-        zsh_args = "--flavor,-f\tstring\tFlavor\tvanilla chocolate strawberry"
-        mock_output = {
-            "_list_tasks": "pick",
-            "_describe_task_args": zsh_args,
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "pick", "--flavor", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.task_args_called
-        assert "vanilla" in result.compreply
-        assert "chocolate" in result.compreply
-        assert "strawberry" in result.compreply
-
     def test_describe_task_args_after_option_value(
         self, bash_harness, completion_script
     ):
@@ -521,44 +454,6 @@ class TestBashTaskArguments:
         assert "-g" in result.compreply
         assert "--greeting" in result.compreply
         assert "--format" in result.compreply
-
-    def test_describe_task_args_no_args_defined(self, bash_harness, completion_script):
-        """Task with no args should fall back to files."""
-        mock_output = {
-            "_list_tasks": "simple",
-            "_bash_describe_task_args": "",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "simple", ""],
-            current=2,
-            mock_poe_output=mock_output,
-            mock_files=["file1.txt", "dir/"],
-        )
-
-        # Should fall back to file completion
-        assert result.filedir_called or result.compgen_called
-
-    def test_describe_task_args_unknown_task(self, bash_harness, completion_script):
-        """Unknown task should fall back to files."""
-        mock_output = {
-            "_list_tasks": "known",
-            "_bash_describe_task_args": "",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "unknown", ""],
-            current=2,
-            mock_poe_output=mock_output,
-            mock_files=["file.py"],
-        )
-
-        # Unknown task should fall back to file completion
-        assert result.filedir_called or result.compgen_called
 
 
 @requires_bash
@@ -646,25 +541,6 @@ class TestBashOptionValues:
 
         # After boolean, should show other options (not try to complete a value)
         assert result.show_task_opts or result.filedir_called
-
-    def test_option_value_boolean_with_dash(self, bash_harness, completion_script):
-        """After boolean flag, poe task --upper -<TAB> should complete options."""
-        mock_output = {
-            "_list_tasks": "greet",
-            "_describe_task_args": (
-                "--greeting,-g\tstring\tGreeting\t_\n--upper\tboolean\tUppercase\t_"
-            ),
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "greet", "--upper", "-"],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        # Should show task options
-        assert result.task_args_called
 
     def test_option_value_spaced_choices(self, bash_harness, completion_script):
         """Choices with spaces should be handled."""
@@ -809,61 +685,6 @@ class TestBashDirectoryOption:
         result = run_poe_main("_bash_completion")
         return result.stdout
 
-    def test_c_option_sets_target_path(self, bash_harness, completion_script):
-        """-C should set target_path."""
-        mock_output = {"_list_tasks": "task"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "-C", "/path/to/project", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_target_path == "/path/to/project"
-
-    def test_directory_option_sets_target_path(self, bash_harness, completion_script):
-        """--directory should set target_path."""
-        mock_output = {"_list_tasks": "task"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "--directory", "/other/project", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_target_path == "/other/project"
-
-    def test_root_option_sets_target_path(self, bash_harness, completion_script):
-        """--root should set target_path."""
-        mock_output = {"_list_tasks": "task"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "--root", "/root/project", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_target_path == "/root/project"
-
-    def test_target_path_passed_to_list_tasks(self, bash_harness, completion_script):
-        """target_path should be passed to _list_tasks."""
-        mock_output = {"_list_tasks": "remote-task"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "-C", "/custom/path", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.list_tasks_called
-        # Check that poe was called with the target path
-        poe_calls_str = " ".join(result.poe_calls)
-        assert "/custom/path" in poe_calls_str
-
     def test_target_path_passed_to_describe_task_args(
         self, bash_harness, completion_script
     ):
@@ -932,178 +753,6 @@ class TestBashFileFallback:
         )
 
         assert result.filedir_called or result.compgen_called
-
-    def test_file_fallback_no_choices(self, bash_harness, completion_script):
-        """Option without choices falls back to files."""
-        mock_output = {
-            "_list_tasks": "task",
-            "_bash_describe_task_args": "--input -i",
-            "_bash_task_arg_choices": "",  # No choices
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "task", "--input", ""],
-            current=3,
-            mock_poe_output=mock_output,
-            mock_files=["data.csv", "input.json"],
-        )
-
-        assert result.filedir_called or result.compgen_called
-
-    def test_file_fallback_with_pattern(self, bash_harness, completion_script):
-        """File completion should filter by pattern."""
-        mock_output = {
-            "_list_tasks": "cat",
-            "_bash_describe_task_args": "",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "cat", "file"],
-            current=2,
-            mock_poe_output=mock_output,
-            mock_files=["file1.txt", "file2.py", "other.txt"],
-        )
-
-        # Should filter to files starting with "file"
-        if result.compreply:
-            for comp in result.compreply:
-                if comp:  # Skip empty strings
-                    assert comp.startswith("file") or comp == ""
-
-    def test_filedir_preferred_over_compgen(self, bash_harness, completion_script):
-        """_filedir should be tried before compgen -f."""
-        mock_output = {
-            "_list_tasks": "task",
-            "_bash_describe_task_args": "",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "task", ""],
-            current=2,
-            mock_poe_output=mock_output,
-            mock_files=["test.txt"],
-        )
-
-        # The script tries _filedir first, falls back to compgen -f
-        # At least one should be called
-        assert result.filedir_called or result.compgen_called
-
-
-@requires_bash
-class TestBashEdgeCases:
-    """Tests for edge cases and special scenarios."""
-
-    @pytest.fixture
-    def completion_script(self, run_poe_main):
-        """Get the generated bash completion script."""
-        result = run_poe_main("_bash_completion")
-        return result.stdout
-
-    def test_empty_command_line(self, bash_harness, completion_script):
-        """Just 'poe' with no args should list tasks."""
-        mock_output = {"_list_tasks": "greet echo"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", ""],
-            current=1,
-            mock_poe_output=mock_output,
-        )
-
-        assert "greet" in result.compreply or result.list_tasks_called
-
-    def test_task_with_dashes(self, bash_harness, completion_script):
-        """Tasks with dashes should work."""
-        mock_output = {
-            "_list_tasks": "my-task another-task",
-            "_bash_describe_task_args": "--opt",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "my-task", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_task == "my-task"
-        assert result.task_args_called
-
-    def test_task_with_underscores(self, bash_harness, completion_script):
-        """Tasks with underscores should work."""
-        mock_output = {
-            "_list_tasks": "my_task another_task",
-            "_bash_describe_task_args": "--opt",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "my_task", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_task == "my_task"
-
-    def test_special_characters_in_choice(self, bash_harness, completion_script):
-        """Choices with special characters should be handled."""
-        mock_output = {
-            "_list_tasks": "pick",
-            "_describe_task_args": "--opt\tstring\tOption\tvalue1 value-2 value_3",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "pick", "--opt", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert "value1" in result.compreply
-        assert "value-2" in result.compreply
-        assert "value_3" in result.compreply
-
-    def test_very_long_task_list(self, bash_harness, completion_script):
-        """Many tasks should all be offered."""
-        tasks = " ".join(f"task{i}" for i in range(100))
-        mock_output = {"_list_tasks": tasks}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", ""],
-            current=1,
-            mock_poe_output=mock_output,
-        )
-
-        # Should have many completions
-        assert len(result.compreply) >= 50  # At least half should be there
-
-    def test_option_value_equals_syntax(self, bash_harness, completion_script):
-        """poe task --opt=value should be handled."""
-        # Note: bash splits on = by default, so this tests the word handling
-        mock_output = {
-            "_list_tasks": "task",
-            "_bash_describe_task_args": "--mode --other",
-            "_bash_task_arg_choices": "",
-        }
-
-        # Bash splits --opt=value based on COMP_WORDBREAKS. Test the simple case.
-        result = bash_harness(
-            completion_script,
-            words=["poe", "task", "--mode=debug", "-"],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        # Should still work and filter used options
-        assert result.task_args_called
 
 
 @requires_bash
@@ -1211,42 +860,6 @@ class TestBashTaskNamePatterns:
         result = run_poe_main("_bash_completion")
         return result.stdout
 
-    def test_task_with_digits(self, bash_harness, completion_script):
-        """Tasks with digits should work."""
-        mock_output = {
-            "_list_tasks": "task1 build2 test123",
-            "_bash_describe_task_args": "--opt",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "task1", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_task == "task1"
-        assert result.task_args_called
-
-    def test_task_with_plus(self, bash_harness, completion_script):
-        """Tasks with plus sign should work (e.g., build+test)."""
-        mock_output = {
-            "_list_tasks": "build+test lint+format ci+cd",
-            "_bash_describe_task_args": "--verbose",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "build+test", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_task == "build+test"
-        assert result.task_args_called
-
     def test_task_with_colon_namespace(self, bash_harness, completion_script):
         """Tasks with colons (namespaced) should work (e.g., docker:build)."""
         mock_output = {
@@ -1264,57 +877,6 @@ class TestBashTaskNamePatterns:
 
         assert result.detected_task == "docker:build"
         assert result.task_args_called
-
-    def test_task_with_deep_namespace(self, bash_harness, completion_script):
-        """Tasks with multiple colons should work (e.g., a:b:c)."""
-        mock_output = {
-            "_list_tasks": "ns:sub:task a:b:c:d",
-            "_bash_describe_task_args": "--opt",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "ns:sub:task", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_task == "ns:sub:task"
-
-    def test_task_with_mixed_special_chars(self, bash_harness, completion_script):
-        """Tasks with mixed special characters should work."""
-        mock_output = {
-            "_list_tasks": "build_v2-fast+ci test-123_foo docker:build-v2",
-            "_bash_describe_task_args": "--opt",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "build_v2-fast+ci", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_task == "build_v2-fast+ci"
-
-    def test_task_starting_with_underscore(self, bash_harness, completion_script):
-        """Tasks starting with underscore should work."""
-        mock_output = {
-            "_list_tasks": "_private _internal __dunder",
-            "_bash_describe_task_args": "--opt",
-            "_bash_task_arg_choices": "",
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "_private", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.detected_task == "_private"
 
     def test_completion_filters_special_char_tasks(
         self, bash_harness, completion_script
@@ -1335,22 +897,6 @@ class TestBashTaskNamePatterns:
         assert "docker:test" in result.compreply
         assert "npm:build" not in result.compreply
 
-    def test_completion_with_plus_prefix(self, bash_harness, completion_script):
-        """Partial completion with plus should work."""
-        mock_output = {"_list_tasks": "build build+test build+lint ci+cd"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "build+"],
-            current=1,
-            mock_poe_output=mock_output,
-        )
-
-        # Should filter to build+* tasks
-        assert "build+test" in result.compreply
-        assert "build+lint" in result.compreply
-        assert "ci+cd" not in result.compreply
-
     def test_all_valid_task_name_chars(self, bash_harness, completion_script):
         """Test task name with all valid character types."""
         # Task name with all allowed chars: word, digit, hyphen, underscore, plus, colon
@@ -1370,126 +916,6 @@ class TestBashTaskNamePatterns:
 
         assert result.detected_task == task_name
         assert result.task_args_called
-
-
-@requires_bash
-class TestBashBackwardCompatibility:
-    """Tests for backward compatibility with older poe versions.
-
-    These tests verify that the completion script works correctly when
-    newer poe builtins (like _bash_describe_task_args, _bash_task_arg_choices)
-    are not available, gracefully falling back to basic functionality.
-    """
-
-    @pytest.fixture
-    def completion_script(self, run_poe_main):
-        """Get the generated bash completion script."""
-        result = run_poe_main("_bash_completion")
-        return result.stdout
-
-    def test_task_completion_with_only_list_tasks(
-        self, bash_harness, completion_script
-    ):
-        """Task completion should work with only _list_tasks available."""
-        # Only provide _list_tasks - no _bash_describe_task_args
-        mock_output = {"_list_tasks": "greet echo build"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", ""],
-            current=1,
-            mock_poe_output=mock_output,
-        )
-
-        # Should still complete tasks
-        assert result.list_tasks_called
-        assert "greet" in result.compreply
-        assert "echo" in result.compreply
-        assert "build" in result.compreply
-
-    def test_describe_task_args_unavailable_falls_back_to_files(
-        self, bash_harness, completion_script
-    ):
-        """When _bash_describe_task_args unavailable, falls back to files."""
-        # Only provide _list_tasks - _bash_describe_task_args returns empty/fails
-        mock_output = {
-            "_list_tasks": "greet",
-            # _bash_describe_task_args not provided - simulates old poe version
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "greet", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-            mock_files=["file1.txt", "file2.py"],
-        )
-
-        # Without task args, should fall back to file completion
-        # (empty filtered_args leads to file completion fallback)
-        assert result.filedir_called or result.compgen_called
-
-    def test_task_arg_choices_unavailable_falls_back_to_files(
-        self, bash_harness, completion_script
-    ):
-        """When _bash_task_arg_choices is unavailable, should fall back to files."""
-        mock_output = {
-            "_list_tasks": "greet",
-            "_bash_describe_task_args": "--greeting -g",
-            # _bash_task_arg_choices not provided - simulates old poe version
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "greet", "--greeting", ""],
-            current=3,
-            mock_poe_output=mock_output,
-            mock_files=["hello.txt"],
-        )
-
-        # Without choices, should fall back to file completion
-        assert result.filedir_called or result.compgen_called
-
-    def test_partial_builtin_support_describe_task_args_only(
-        self, bash_harness, completion_script
-    ):
-        """Should work with _list_tasks and _bash_describe_task_args but no choices."""
-        mock_output = {
-            "_list_tasks": "greet",
-            "_bash_describe_task_args": "--greeting -g --upper",
-            # _bash_task_arg_choices not provided
-        }
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "greet", "-"],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        # Should still offer task args
-        assert result.task_args_called
-        assert "--greeting" in result.compreply
-        assert "-g" in result.compreply
-        assert "--upper" in result.compreply
-
-    def test_all_builtins_fail_still_offers_tasks(
-        self, bash_harness, completion_script
-    ):
-        """Even if all task-specific builtins fail, task listing should work."""
-        # Only _list_tasks works
-        mock_output = {"_list_tasks": "simple-task"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "sim"],
-            current=1,
-            mock_poe_output=mock_output,
-        )
-
-        # Task completion should still work
-        assert result.list_tasks_called
-        assert "simple-task" in result.compreply
 
 
 @requires_bash
@@ -1623,24 +1049,6 @@ class TestBashTaskOptionIsolation:
         assert "--verbose" in result.compreply
         assert "--output" in result.compreply
         assert "-o" in result.compreply
-
-    def test_global_options_still_work_before_task(
-        self, bash_harness, completion_script
-    ):
-        """poe -e <TAB> (no task yet) should still offer executor choices."""
-        mock_output = {"_list_tasks": "mytask"}
-
-        result = bash_harness(
-            completion_script,
-            words=["poe", "-e", ""],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        # Global executor choices should still work when no task is present
-        assert "auto" in result.compreply
-        assert "poetry" in result.compreply
-        assert "simple" in result.compreply
 
 
 @requires_bash

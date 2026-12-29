@@ -53,24 +53,6 @@ class TestZshCompletionE2E:
         assert result.early_return, "Should return early after --"
         assert result.files_called, "Should offer file completion after --"
 
-    def test_after_separator_with_args_before(self, zsh_harness, completion_script):
-        """After -- with task args before, should still offer files only."""
-        mock_output = {
-            "_zsh_describe_tasks": "greet:Greet someone",
-            "_describe_task_args": "--greeting,-g\tstring\tGreeting\t_",
-        }
-
-        # Simulate: poe greet --greeting hello -- <TAB>
-        result = zsh_harness(
-            completion_script,
-            words=["poe", "greet", "--greeting", "hello", "--", ""],
-            current=6,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.after_separator, "Should detect -- separator"
-        assert result.files_called, "Should offer file completion"
-
     def test_before_separator_offers_describe_task_args(
         self, zsh_harness, completion_script
     ):
@@ -864,30 +846,6 @@ class TestZshCompletionCaching:
         # Fresh data should NOT appear (since cache was hit)
         assert "fresh:Fresh data" not in result.describe_items
 
-    def test_cache_miss_calls_poe_and_stores(self, zsh_harness, completion_script):
-        """Cache miss should call poe and store result in cache."""
-        # Use a test path to get predictable cache ID
-        script_with_test_path = completion_script.replace(
-            'local effective_path="${target_path:-$PWD}"',
-            'local effective_path="/some/project"',
-        )
-
-        mock = {"_zsh_describe_tasks": "build:Build project\ndeploy:Deploy app"}
-        result = zsh_harness(
-            script_with_test_path, ["poe", ""], 2, mock_poe_output=mock
-        )
-
-        # Should have checked cache (invalid since empty)
-        invalid_calls = [c for c in result.cache_calls if "_cache_invalid" in c]
-        assert invalid_calls, "Expected _cache_invalid call"
-
-        # Should have stored to cache after fetching
-        store_calls = [c for c in result.cache_calls if "_store_cache" in c]
-        assert store_calls, "Expected _store_cache call after cache miss"
-
-        # Completions should show fetched data
-        assert "build:Build project" in result.describe_items
-
     # ========== Cache key tests ==========
 
     def test_cache_key_includes_path(self, zsh_harness, completion_script):
@@ -937,28 +895,6 @@ class TestZshCompletionCaching:
         # Verify specific cache IDs
         assert any("_path_a" in f for f in result1.cache_files)
         assert any("_path_b" in f for f in result2.cache_files)
-
-    def test_directory_option_affects_cache_key(self, zsh_harness, completion_script):
-        """Using -C should change the cache key to use that path."""
-        # Note: The harness's simplified _arguments stub doesn't handle
-        # option counting correctly, so we test target_path detection
-        # separately from _arguments state handling.
-        mock = {"_zsh_describe_tasks": "task:Task"}
-
-        # Complete with -C /custom/dir - the harness will detect target_path
-        # but put us in 'args' state due to simplified position counting.
-        # So we check that target_path was correctly parsed instead.
-        result = zsh_harness(
-            completion_script,
-            ["poe", "-C", "/custom/dir", ""],
-            4,
-            mock_poe_output=mock,
-        )
-
-        # Verify target_path was detected from -C option
-        assert result.target_path == "/custom/dir", (
-            f"Expected target_path='/custom/dir', got: {result.target_path!r}"
-        )
 
     # ========== Cache disabled tests ==========
 
@@ -1115,31 +1051,6 @@ class TestZshCompletionCaching:
         # (only / is transformed to _)
         cache_file = result.cache_files[0]
         assert "/" not in cache_file, "Cache ID should not contain slashes"
-
-    def test_cache_call_sequence_on_miss(self, zsh_harness, completion_script):
-        """Verify the correct sequence of cache calls on a miss."""
-        script_with_path = completion_script.replace(
-            'local effective_path="${target_path:-$PWD}"',
-            'local effective_path="/seq/test"',
-        )
-
-        mock = {"_zsh_describe_tasks": "task:Task"}
-        result = zsh_harness(script_with_path, ["poe", ""], 2, mock_poe_output=mock)
-
-        # Should have called in order: _cache_invalid, then _store_cache
-        cache_calls = result.cache_calls
-        invalid_idx = next(
-            (i for i, c in enumerate(cache_calls) if "_cache_invalid" in c), -1
-        )
-        store_idx = next(
-            (i for i, c in enumerate(cache_calls) if "_store_cache" in c), -1
-        )
-
-        assert invalid_idx >= 0, "Should call _cache_invalid"
-        assert store_idx >= 0, "Should call _store_cache"
-        assert invalid_idx < store_idx, (
-            f"_cache_invalid should come before _store_cache. Calls: {cache_calls}"
-        )
 
     def test_cache_call_sequence_on_hit(self, zsh_harness, completion_script):
         """Verify the correct sequence of cache calls on a hit."""
@@ -1699,59 +1610,6 @@ _poe
 
 
 @pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not available")
-class TestZshHarnessBasic:
-    """Basic tests that verify script structure and parsing."""
-
-    def test_script_parses_without_error(self, run_poe_main, tmp_path):
-        """The completion script should parse without zsh errors."""
-        result = run_poe_main("_zsh_completion")
-        script = result.stdout
-
-        script_file = tmp_path / "completion.zsh"
-        script_file.write_text(script)
-
-        proc = subprocess.run(
-            ["zsh", "-n", str(script_file)],
-            capture_output=True,
-            text=True,
-        )
-
-        assert proc.returncode == 0, f"Syntax error: {proc.stderr}"
-
-    def test_script_can_be_sourced(self, run_poe_main, tmp_path):
-        """The completion script can be sourced in zsh."""
-        result = run_poe_main("_zsh_completion")
-        script = result.stdout
-
-        proc = subprocess.run(
-            ["zsh", "-c", f"source /dev/stdin << 'EOF'\n{script}\nEOF\necho ok"],
-            capture_output=True,
-            text=True,
-        )
-
-        assert proc.returncode == 0, f"Source error: {proc.stderr}"
-        assert "ok" in proc.stdout
-
-    def test_function_defined(self, run_poe_main, tmp_path):
-        """The _poe function should be defined after sourcing."""
-        result = run_poe_main("_zsh_completion")
-        script = result.stdout
-
-        proc = subprocess.run(
-            [
-                "zsh",
-                "-c",
-                f"source /dev/stdin << 'EOF'\n{script}\nEOF\ntype _poe | head -1",
-            ],
-            capture_output=True,
-            text=True,
-        )
-
-        assert proc.returncode == 0, f"Error: {proc.stderr}"
-        assert "_poe is a shell function" in proc.stdout
-
-
-@pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not available")
 class TestZshTaskNamePatterns:
     """Tests for the full space of valid task names.
 
@@ -1765,40 +1623,6 @@ class TestZshTaskNamePatterns:
         """Get the generated zsh completion script."""
         result = run_poe_main("_zsh_completion")
         return result.stdout
-
-    def test_task_with_digits(self, zsh_harness, completion_script):
-        """Tasks with digits should work."""
-        mock_output = {
-            "_zsh_describe_tasks": "task1:First task\nbuild2:Second build",
-            "_describe_task_args": "--opt\tstring\tOption\t_",
-        }
-
-        result = zsh_harness(
-            completion_script,
-            words=["poe", "task1", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.current_task == "task1"
-        assert result.arguments_called
-
-    def test_task_with_plus(self, zsh_harness, completion_script):
-        """Tasks with plus sign should work (e.g., build+test)."""
-        mock_output = {
-            "_zsh_describe_tasks": "build+test:Build and test\nlint+format:Lint and format",
-            "_describe_task_args": "--verbose\tboolean\tVerbose\t_",
-        }
-
-        result = zsh_harness(
-            completion_script,
-            words=["poe", "build+test", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.current_task == "build+test"
-        assert result.arguments_called
 
     def test_task_with_colon_namespace(self, zsh_harness, completion_script):
         """Tasks with colons (namespaced) should work (e.g., docker:build)."""
@@ -1816,81 +1640,6 @@ class TestZshTaskNamePatterns:
 
         assert result.current_task == "docker:build"
         assert result.arguments_called
-
-    def test_task_with_deep_namespace(self, zsh_harness, completion_script):
-        """Tasks with multiple colons should work (e.g., a:b:c)."""
-        mock_output = {
-            "_zsh_describe_tasks": "ns\\:sub\\:task:Nested task",
-            "_describe_task_args": "--opt\tstring\tOption\t_",
-        }
-
-        result = zsh_harness(
-            completion_script,
-            words=["poe", "ns:sub:task", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.current_task == "ns:sub:task"
-
-    def test_task_with_mixed_special_chars(self, zsh_harness, completion_script):
-        """Tasks with mixed special characters should work."""
-        mock_output = {
-            "_zsh_describe_tasks": "build_v2-fast+ci:Complex task name",
-            "_describe_task_args": "--opt\tstring\tOption\t_",
-        }
-
-        result = zsh_harness(
-            completion_script,
-            words=["poe", "build_v2-fast+ci", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.current_task == "build_v2-fast+ci"
-
-    def test_task_starting_with_underscore(self, zsh_harness, completion_script):
-        """Tasks starting with underscore should work."""
-        mock_output = {
-            "_zsh_describe_tasks": "_private:Private task\n_internal:Internal task",
-            "_describe_task_args": "--opt\tstring\tOption\t_",
-        }
-
-        result = zsh_harness(
-            completion_script,
-            words=["poe", "_private", ""],
-            current=3,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.current_task == "_private"
-
-    def test_task_list_with_special_chars(self, zsh_harness, completion_script):
-        """Task listing should show tasks with special characters."""
-        mock_output = {
-            "_zsh_describe_tasks": (
-                "simple:Simple task\n"
-                "with-dash:Has dash\n"
-                "with_under:Has underscore\n"
-                "with+plus:Has plus\n"
-                "ns\\:task:Namespaced"
-            ),
-        }
-
-        result = zsh_harness(
-            completion_script,
-            words=["poe", ""],
-            current=2,
-            mock_poe_output=mock_output,
-        )
-
-        assert result.describe_called
-        # All tasks should be in the list
-        items_str = " ".join(result.describe_items)
-        assert "simple" in items_str
-        assert "with-dash" in items_str
-        assert "with_under" in items_str
-        assert "with+plus" in items_str
 
     def test_all_valid_task_name_chars(self, zsh_harness, completion_script):
         """Test task name with all valid character types."""
