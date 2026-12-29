@@ -639,3 +639,200 @@ def test_switch_control_task_may_not_set_capture_stdout(
         "task, since its output selects the case to run\n"
     ) in result.capture
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("option", "option_toml", "switch_toml"),
+    [
+        ("args", 'args = ["x"]', ""),
+        ("args", 'args = ["x"]', 'args = ["y"]'),
+        ("deps", 'deps = ["_dep"]', ""),
+        ("uses", 'uses = { X = "_dep" }', ""),
+        ("uses_env", 'uses_env = "_dep"', ""),
+    ],
+    ids=["args", "args-with-switch-args", "deps", "uses", "uses_env"],
+)
+def test_switch_control_task_may_not_declare_args_or_dependencies(
+    temp_pyproject, run_poe, option, option_toml, switch_toml
+):
+    """
+    The control task can't declare args, deps, uses or uses_env, since they would be
+    ignored or crash, even when the switch declares args that replace the control's
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks._dep]
+        cmd = "poe_test_echo_lines X=1"
+
+        [tool.poe.tasks.sw]
+        {switch_toml}
+        control = {{ cmd = "poe_test_echo a", {option_toml} }}
+        switch = [{{ case = "a", cmd = "poe_test_echo A" }}]
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'sw'\n"
+        f"     | Control task includes incompatible option {option!r}\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "control_toml",
+    [
+        '"poe_test_echo ${arg}-${VAL}-${E}"',
+        '{ cmd = "poe_test_echo ${arg}-${VAL}-${E}" }',
+    ],
+    ids=["string", "dict"],
+)
+def test_switch_task_args_and_dependencies_reach_control_task(
+    temp_pyproject, run_poe, control_toml
+):
+    """
+    The switch's own args, deps, uses and uses_env are available to its control task
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks._dep]
+        cmd = "poe_test_echo dep"
+
+        [tool.poe.tasks._val]
+        cmd = "poe_test_echo v"
+
+        [tool.poe.tasks._env]
+        cmd = "poe_test_echo_lines E=e"
+
+        [tool.poe.tasks.sw]
+        args = ["arg"]
+        deps = ["_dep"]
+        uses = {{ VAL = "_val" }}
+        uses_env = "_env"
+        control = {control_toml}
+        switch = [
+          {{ case = "a-v-e", cmd = "poe_test_echo matched" }},
+          {{ cmd = "poe_test_echo unmatched" }},
+        ]
+        """)
+    result = run_poe("sw", "--arg=a", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "dep\nmatched\n"
+
+
+def test_switch_rejects_empty_case_array(temp_pyproject, run_poe):
+    """
+    An empty case array could never match, so it's rejected
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.sw]
+        control.expr = "'a'"
+        switch = [{ case = [], cmd = "poe_test_echo A" }]
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Invalid task 'sw'\n"
+        "     | Invalid case [], expected a value or a non-empty array\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("control", "case_toml"),
+    [
+        ("1.5", "1.5"),
+        ("1.5", "[1, 1.5]"),
+        ("True", "true"),
+        ("2", "[1, 2]"),
+        ("'1979-05-27'", "1979-05-27"),
+        ("'07:32:00'", "[07:32:00]"),
+        ("'1979-05-27 07:32:00'", "1979-05-27T07:32:00"),
+        ("[1, 2]", "[[1, 2]]"),
+        ("{'a': 1}", "{ a = 1 }"),
+        ("[]", "[[]]"),
+    ],
+    ids=[
+        "float",
+        "float-in-array",
+        "bool",
+        "int-in-array",
+        "date",
+        "time",
+        "datetime",
+        "nested-array",
+        "table",
+        "nested-empty-array",
+    ],
+)
+def test_switch_case_values_match_as_strings(
+    temp_pyproject, run_poe, control, case_toml
+):
+    """
+    Case values match the control task's output after conversion with str(),
+    including values the schema doesn't accept, such as dates and tables
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.sw]
+        control.expr = "{control}"
+        switch = [{{ case = {case_toml}, cmd = "poe_test_echo HIT" }}]
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "HIT\n"
+
+
+@pytest.mark.parametrize(
+    ("switch_toml", "control_toml", "expected_capture"),
+    [
+        ("", ", verbosity = -1", "Poe => poe_test_echo A\n"),
+        ("verbosity = -1", ", verbosity = 0", "Poe <= poe_test_echo a\n"),
+        ("verbosity = -1", "", ""),
+    ],
+    ids=["control-quiet", "control-overrides-switch", "control-inherits-switch"],
+)
+def test_switch_control_task_verbosity(
+    temp_pyproject, run_poe, switch_toml, control_toml, expected_capture
+):
+    """
+    The control task's own verbosity option applies to it, and otherwise it inherits
+    the switch's verbosity
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.sw]
+        {switch_toml}
+        control = {{ cmd = "poe_test_echo a"{control_toml} }}
+        switch = [{{ case = "a", cmd = "poe_test_echo A" }}]
+        """)
+    result = run_poe("sw", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.capture == expected_capture
+    assert result.stdout == "A\n"
+
+
+@pytest.mark.parametrize(
+    ("task", "expected"),
+    [("consumer", "X=.\n"), ("env_consumer", "A=.\n")],
+    ids=["uses", "uses_env"],
+)
+def test_switch_default_pass_without_match_has_empty_output(
+    temp_pyproject, run_poe, task, expected
+):
+    """
+    A switch with default = "pass" that matches no case has empty output when used
+    via uses or uses_env
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks._sw]
+        control.expr = "'zzz'"
+        default = "pass"
+        switch = [{ case = "a", cmd = "poe_test_echo A=1" }]
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo X=${X}."
+        uses = { X = "_sw" }
+
+        [tool.poe.tasks.env_consumer]
+        cmd = "poe_test_echo A=${A}."
+        uses_env = "_sw"
+        """)
+    result = run_poe(task, cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == expected
