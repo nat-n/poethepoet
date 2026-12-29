@@ -107,6 +107,7 @@ def test_bad_interpreter_config(run_poe, projects):
         f"-C={projects['shells/bad_interpreter']}",
         "bad-interpreter",
     )
+    assert result.code == 1
     assert "Error: Invalid task 'bad-interpreter'" in result.capture
     assert "Option 'interpreter' must have a value of type:" in result.capture
     for valid_value in (

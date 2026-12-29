@@ -530,6 +530,7 @@ def test_cmd_with_empty_glob_null(run_poe, is_windows):
 
 def test_cmd_with_empty_glob_fail(run_poe):
     result = run_poe("try-globs-fail", project="cmds")
+    assert result.code == 1
     assert result.capture.startswith(
         "Error: Glob pattern 'n*thing' did not match any files in working directory"
     )
@@ -691,6 +692,7 @@ def test_private_shorthand_arg_uses_stripped_inferred_option_names(run_poe):
 def test_private_shorthand_arg_old_option_name_is_rejected(run_poe):
     """The old inferred option form with the leading underscore is no longer accepted"""
     result = run_poe("private_shorthand_arg", "--_secret", "hidden", project="cmds")
+    assert result.code == 1
     assert "unrecognized arguments: --_secret hidden" in result.capture
     assert result.stdout == ""
     assert result.stderr == ""

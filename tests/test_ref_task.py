@@ -244,6 +244,7 @@ def test_ref_bool_sequence_multilevel_negate(run_poe):
 
 def test_ref_error_on_sequence_with_capture_stdout(run_poe):
     result = run_poe("capture-sequence", project="refs_error")
+    assert result.code == 1
     assert "Error: Invalid task 'capture-sequence'" in result.capture
     assert (
         "Option 'capture_stdout' cannot be set on a ref task referencing 'sequence' "

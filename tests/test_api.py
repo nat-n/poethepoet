@@ -7,6 +7,7 @@ def test_customize_program_name(run_poe, projects):
 
 def test_bad_args_doc_with_custom_program_name(run_poe, projects):
     result = run_poe("async-task", "--fail", program_name="boop", project="scripts")
+    assert result.code == 1
     assert result.stdout == ""
     assert result.stderr == ""
     assert result.capture == (

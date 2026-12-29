@@ -3,9 +3,11 @@ import shutil
 import pytest
 
 
+@pytest.mark.skipif(not shutil.which("uv"), reason="No uv available")
 def test_docs_with_included_tasks(run_poe, projects):
     result = run_poe(project="include_scripts")
-    assert (
+    assert "Error:" not in result.capture
+    assert result.capture.endswith(
         "Configured tasks:\n"
         "  check-vars             \n"
         "  check-args             Checking that we can pass an arg\n"
@@ -20,7 +22,13 @@ def test_docs_with_included_tasks(run_poe, projects):
         "  cwd-again              \n"
         "  confdir-again          \n"
         "  package-task           \n"
-    ) in result.capture
+        "  check-vars-more        \n"
+        "  check-args-more        Checking that we can pass an arg\n"
+        "    --something          This is the arg\n"
+        "  script-executor-more   \n"
+        "  cwd-more               \n"
+        "  confdir-more           \n\n\n"
+    )
     assert result.stdout == ""
 
 
