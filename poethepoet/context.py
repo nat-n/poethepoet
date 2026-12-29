@@ -273,10 +273,11 @@ class RunContext:
         - the group level executor option
         - the global level executor option
 
-        The executor type comes from the most specific of these that sets one. Config
-        that sets a different type is ignored. Config without a type extends the final
-        type, except that options the final type doesn't take are ignored if a more
-        specific level chose that type explicitly.
+        The most specific of these that sets a type decides which executor is used,
+        and config for any other type is left out. Config that doesn't set a type just
+        adds to whichever executor that is. If it has an option that executor doesn't
+        support, the option is dropped when a more specific level picked the type, and
+        is an error otherwise.
         """
 
         assert self.ui
@@ -290,7 +291,7 @@ class RunContext:
             if cli_type
             else None,
         ]
-        # Each layer is labelled by where it was configured, for messages
+        # Where each layer came from, so messages can say
         sources = [
             getattr(layer_config, "source", None) or fallback
             for layer_config, fallback in zip(
@@ -336,7 +337,7 @@ class RunContext:
 
         if cli_type:
             cli_config["type"] = cli_type
-        # --executor-opt takes the place of the --executor layer, and always applies
+        # The --executor-opt values always apply, so they replace the --executor layer
         layers[3] = ExecutorConfig(cli_config, source="--executor-opt")
         sources[3] = "--executor-opt"
         result: dict[str, str | bool | list[str | bool]] = {"type": final_type}
@@ -357,8 +358,8 @@ class RunContext:
                     and declared_type != "auto"
                     and type_level > level
                 ):
-                    # This config extends whichever type is used, and a more
-                    # specific level chose one that doesn't take this option
+                    # A more specific level picked a type that doesn't support
+                    # this option, so skip it
                     self.ui.io.print_debug(
                         f" . Ignoring executor option {option!r} from {source}, "
                         f"since executor type {final_type!r} ({type_note}) "
