@@ -3,11 +3,9 @@ import sys
 
 import pytest
 
-no_venv = {"POETRY_VIRTUALENVS_CREATE": "false"}
 
-
-def test_script_task_with_hard_coded_args(run_poe, projects, esc_prefix):
-    result = run_poe("static-args-test", project="scripts", env=no_venv)
+def test_script_task_with_hard_coded_args(run_poe):
+    result = run_poe("static-args-test", project="scripts")
     assert result.capture == "Poe => static-args-test\n"
     assert result.stdout == (
         "str: pat a cake\n"
@@ -30,28 +28,28 @@ def test_script_task_with_hard_coded_args(run_poe, projects, esc_prefix):
 
 
 def test_call_attr_func_with_exec(run_poe_subproc):
-    result = run_poe_subproc("call_attrs", project="scripts", env=no_venv)
+    result = run_poe_subproc("call_attrs", project="scripts")
     assert result.capture == "Poe => call_attrs\n"
     assert result.stdout == "task!\n"
     assert result.stderr == ""
 
 
 def test_print_result(run_poe):
-    result = run_poe("print-script-result", project="scripts", env=no_venv)
+    result = run_poe("print-script-result", project="scripts")
     assert result.capture == "Poe => print-script-result\n"
     assert result.stdout == "determining most random number...\n7\n"
     assert result.stderr == ""
 
 
 def test_dont_print_result(run_poe):
-    result = run_poe("dont-print-script-result", project="scripts", env=no_venv)
+    result = run_poe("dont-print-script-result", project="scripts")
     assert result.capture == "Poe => dont-print-script-result\n"
     assert result.stdout == "determining most random number...\n"
     assert result.stderr == ""
 
 
 def test_automatic_kwargs_from_args(run_poe):
-    result = run_poe("greet", project="scripts", env=no_venv)
+    result = run_poe("greet", project="scripts")
     assert result.capture == "Poe => greet\n"
     assert result.stdout == "I'm sorry Dave\n"
     assert result.stderr == ""
@@ -63,7 +61,6 @@ def test_script_task_with_cli_args(run_poe, is_windows):
         "--greeting=hello",
         "--user=nat",
         project="scripts",
-        env=no_venv,
     )
     assert result.capture == "Poe => greet-passed-args --greeting hello --user nat\n", [
         li
@@ -89,7 +86,6 @@ def test_script_task_with_args_optional(run_poe, projects, is_windows):
         "--user=nat",
         f"--optional=welcome to {named_args_project_path}",
         project="scripts",
-        env=no_venv,
     )
     assert result.capture == (
         f"Poe => greet-passed-args --greeting hello --user nat "
@@ -108,7 +104,7 @@ def test_script_task_with_args_optional(run_poe, projects, is_windows):
 
 
 def test_script_task_default_arg(run_poe):
-    result = run_poe("greet-full-args", project="scripts", env=no_venv)
+    result = run_poe("greet-full-args", project="scripts")
     # hi is the default value for --greeting
     assert result.capture == "Poe => greet-full-args --greeting hi\n"
     assert result.stdout == "hi None None None\n"
@@ -124,7 +120,6 @@ def test_script_task_include_boolean_flag_and_numeric_args(run_poe):
         "--age=42",
         "--height=1.23",
         project="scripts",
-        env=no_venv,
     )
     assert result.capture == (
         "Poe => greet-full-args --greeting hello --user nat --upper --age 42 "
@@ -143,7 +138,6 @@ def test_script_task_with_short_args(run_poe):
         "109",
         "-h=1.09",
         project="scripts",
-        env=no_venv,
     )
     assert result.capture == (
         "Poe => greet-full-args --greeting Ciao --user toni --age 109 --height 1.09\n"
@@ -159,7 +153,7 @@ def test_wrong_args_passed(run_poe):
         "poe greet-full-args: error:"
     )
 
-    result = run_poe("greet-full-args", "--age=lol", project="scripts", env=no_venv)
+    result = run_poe("greet-full-args", "--age=lol", project="scripts")
     assert result.capture == (
         f"{base_error} argument --age/-a: invalid int value: 'lol'\n"
         "Error: Invalid arguments for task 'greet-full-args'\n"
@@ -167,7 +161,7 @@ def test_wrong_args_passed(run_poe):
     assert result.stdout == ""
     assert result.stderr == ""
 
-    result = run_poe("greet-full-args", "--age", project="scripts", env=no_venv)
+    result = run_poe("greet-full-args", "--age", project="scripts")
     assert result.capture == (
         f"{base_error} argument --age/-a: expected one argument\n"
         "Error: Invalid arguments for task 'greet-full-args'\n"
@@ -175,7 +169,7 @@ def test_wrong_args_passed(run_poe):
     assert result.stdout == ""
     assert result.stderr == ""
 
-    result = run_poe("greet-full-args", "--age 3 2 1", project="scripts", env=no_venv)
+    result = run_poe("greet-full-args", "--age 3 2 1", project="scripts")
     assert result.capture == (
         f"{base_error} unrecognized arguments: --age 3 2 1\n"
         "Error: Invalid arguments for task 'greet-full-args'\n"
@@ -183,7 +177,7 @@ def test_wrong_args_passed(run_poe):
     assert result.stdout == ""
     assert result.stderr == ""
 
-    result = run_poe("greet-full-args", "--potato", project="scripts", env=no_venv)
+    result = run_poe("greet-full-args", "--potato", project="scripts")
     assert result.capture == (
         f"{base_error} unrecognized arguments: --potato\n"
         "Error: Invalid arguments for task 'greet-full-args'\n"
@@ -199,13 +193,12 @@ def test_required_args(run_poe):
         "--name",
         "dude",
         project="scripts",
-        env=no_venv,
     )
     assert result.capture == "Poe => greet-strict --greeting yo --name dude\n"
     assert result.stdout == "yo dude\n"
     assert result.stderr == ""
 
-    result = run_poe("greet-strict", project="scripts", env=no_venv)
+    result = run_poe("greet-strict", project="scripts")
     assert result.stderr == ""
     assert result.stdout == ""
     assert result.capture == (
@@ -274,21 +267,19 @@ def test_script_task_bad_content_includes_reason(
 
 
 def test_script_with_positional_args(run_poe):
-    result = run_poe(
-        "greet-positional", "help!", "Santa", project="scripts", env=no_venv
-    )
+    result = run_poe("greet-positional", "help!", "Santa", project="scripts")
     assert result.capture == "Poe => greet-positional 'help!' Santa\n"
     assert result.stdout == "help! Santa\n"
     assert result.stderr == ""
 
     # Omission of optional positional arg
-    result = run_poe("greet-positional", "Santa", project="scripts", env=no_venv)
+    result = run_poe("greet-positional", "Santa", project="scripts")
     assert result.capture == "Poe => greet-positional yo Santa\n"
     assert result.stdout == "yo Santa\n"
     assert result.stderr == ""
 
     # Omission of required positional arg
-    result = run_poe("greet-positional", project="scripts", env=no_venv)
+    result = run_poe("greet-positional", project="scripts")
     assert result.capture == (
         "usage: poe greet-positional [--upper] [greeting] user\n"
         "poe greet-positional: error: the following arguments are required: user\n"
@@ -298,9 +289,7 @@ def test_script_with_positional_args(run_poe):
     assert result.stderr == ""
 
     # Too many positional args
-    result = run_poe(
-        "greet-positional", "plop", "plop", "plop", project="scripts", env=no_venv
-    )
+    result = run_poe("greet-positional", "plop", "plop", "plop", project="scripts")
     assert result.capture == (
         "usage: poe greet-positional [--upper] [greeting] user\n"
         "poe greet-positional: error: unrecognized arguments: plop\n"
@@ -311,16 +300,12 @@ def test_script_with_positional_args(run_poe):
 
 
 def test_script_with_positional_args_and_options(run_poe):
-    result = run_poe(
-        "greet-positional", "help!", "Santa", "--upper", project="scripts", env=no_venv
-    )
+    result = run_poe("greet-positional", "help!", "Santa", "--upper", project="scripts")
     assert result.capture == "Poe => greet-positional 'help!' Santa --upper\n"
     assert result.stdout == "HELP! SANTA\n"
     assert result.stderr == ""
 
-    result = run_poe(
-        "greet-positional", "--upper", "help!", "Santa", project="scripts", env=no_venv
-    )
+    result = run_poe("greet-positional", "--upper", "help!", "Santa", project="scripts")
     assert result.capture == "Poe => greet-positional 'help!' Santa --upper\n"
     assert result.stdout == "HELP! SANTA\n"
     assert result.stderr == ""
@@ -341,7 +326,6 @@ def test_script_with_multi_value_args(run_poe):
         "v2",
         "v8",
         project="scripts",
-        env=no_venv,
     )
     assert (
         result.capture
@@ -354,9 +338,7 @@ def test_script_with_multi_value_args(run_poe):
     assert result.stderr == ""
 
     # Test with some args
-    result = run_poe(
-        "multiple-value-args", "1", "--engines", "v2", project="scripts", env=no_venv
-    )
+    result = run_poe("multiple-value-args", "1", "--engines", "v2", project="scripts")
     assert result.capture == "Poe => multiple-value-args 1 --engines v2\n"
     assert result.stdout == (
         "args ('1', [])\nkwargs {'widgets': [], 'engines': ['v2']}\n"
@@ -364,9 +346,7 @@ def test_script_with_multi_value_args(run_poe):
     assert result.stderr == ""
 
     # Test with minimal args
-    result = run_poe(
-        "multiple-value-args", "--engines", "v2", project="scripts", env=no_venv
-    )
+    result = run_poe("multiple-value-args", "--engines", "v2", project="scripts")
     assert result.capture == "Poe => multiple-value-args --engines v2\n"
     assert result.stdout == (
         "args (None, [])\nkwargs {'widgets': [], 'engines': ['v2']}\n"
@@ -380,7 +360,6 @@ def test_script_with_multi_value_args(run_poe):
         "v2",
         "--widgets",
         project="scripts",
-        env=no_venv,
     )
     assert (
         "poe multiple-value-args: error: argument --widgets: expected 2 values,"
@@ -402,7 +381,6 @@ def test_script_with_multi_value_args(run_poe):
         "dang",
         "dong",
         project="scripts",
-        env=no_venv,
     )
     assert (
         "poe multiple-value-args: error: argument --widgets: expected 2 values,"
@@ -419,7 +397,6 @@ def test_script_with_multi_value_args(run_poe):
         "--engines",
         "v2",
         project="scripts",
-        env=no_venv,
     )
     assert (
         "poe multiple-value-args: error: argument second: invalid int value: 'wrong'"
@@ -443,7 +420,6 @@ def test_script_with_repeated_flag_accumulates(run_poe):
         "--engines",
         "v8",
         project="scripts",
-        env=no_venv,
     )
     assert result.stdout == (
         "args ('hey', [1])\nkwargs {'widgets': [], 'engines': ['v2', 'v8']}\n"
@@ -464,7 +440,6 @@ def test_script_with_mixed_multi_styles(run_poe):
         "--engines",
         "v10",
         project="scripts",
-        env=no_venv,
     )
     assert result.stdout == (
         "args ('hey', [1])\nkwargs {'widgets': [], 'engines': ['v2', 'v8', 'v10']}\n"
@@ -487,7 +462,6 @@ def test_script_with_exact_count_across_occurrences(run_poe):
         "--engines",
         "v2",
         project="scripts",
-        env=no_venv,
     )
     assert result.stdout == (
         "args ('hey', [1])\nkwargs {'widgets': ['cow', 'dog'], 'engines': ['v2']}\n"
@@ -512,7 +486,6 @@ def test_script_exact_count_wrong_total_errors(run_poe):
         "--engines",
         "v2",
         project="scripts",
-        env=no_venv,
     )
     assert "argument --widgets: expected 2 values, got 3" in result.capture, (
         result.capture
@@ -527,7 +500,6 @@ def test_multiple_args_default_to_empty_or_scalar(run_poe):
     result = run_poe(
         "multiple-with-defaults",
         project="scripts",
-        env=no_venv,
     )
     assert result.stdout == (
         "args ()\nkwargs {'plain': [], 'defaulted': ['base'], 'pair': []}\n"
@@ -550,7 +522,6 @@ def test_multiple_arg_scalar_default_is_overridden_not_extended(run_poe):
         "a",
         "b",
         project="scripts",
-        env=no_venv,
     )
     assert result.stdout == (
         "args ()\nkwargs {'plain': [], 'defaulted': ['x', 'y'], 'pair': ['a', 'b']}\n"
@@ -565,7 +536,6 @@ def test_multiple_positional_arg_applies_scalar_default(run_poe):
     result = run_poe(
         "multiple-positional-default",
         project="scripts",
-        env=no_venv,
     )
     assert result.stdout == "args ()\nkwargs {'files': ['src tests']}\n"
     assert result.stderr == ""
@@ -578,7 +548,6 @@ def test_multiple_positional_arg_default_is_overridden(run_poe):
         "a",
         "b",
         project="scripts",
-        env=no_venv,
     )
     assert result.stdout == "args ()\nkwargs {'files': ['a', 'b']}\n"
     assert result.stderr == ""
@@ -590,7 +559,6 @@ def test_async_script_task(run_poe, projects):
         "--a=foo",
         "--b=bar",
         project="scripts",
-        env=no_venv,
     )
     assert result.capture == "Poe => async-task --a foo --b bar\n"
     assert result.stdout == "I'm an async task! () {'a': 'foo', 'b': 'bar'}\n"
@@ -603,37 +571,33 @@ def test_async_script_task_not_detected_as_coroutine_function(run_poe):
     a sync decorator, an object with an async __call__, or a function returning
     an awaitable that isn't a coroutine) are still awaited
     """
-    result = run_poe("wrapped-async-task", "--a=foo", project="scripts", env=no_venv)
+    result = run_poe("wrapped-async-task", "--a=foo", project="scripts")
     assert result.capture == "Poe => wrapped-async-task --a foo\n"
     assert result.stdout == (
         "I'm a wrapped async task! () {'a': 'foo'}\nwrapped result\n"
     )
     assert result.stderr == ""
 
-    result = run_poe("async-callable-task", project="scripts", env=no_venv)
+    result = run_poe("async-callable-task", project="scripts")
     assert result.capture == "Poe => async-callable-task\n"
     assert result.stdout == "I'm an async callable! (1,) {'x': 2}\n"
     assert result.stderr == ""
 
-    result = run_poe("awaitable-task", project="scripts", env=no_venv)
+    result = run_poe("awaitable-task", project="scripts")
     assert result.capture == "Poe => awaitable-task\n"
     assert result.stdout == "awaited result\n"
     assert result.stderr == ""
 
 
 def test_call_module_as_task(run_poe):
-    result = run_poe(
-        "module-as-task", "--foo", "cheese", project="scripts", env=no_venv
-    )
+    result = run_poe("module-as-task", "--foo", "cheese", project="scripts")
     assert result.capture == "Poe => module-as-task --foo cheese\n"
     assert result.stdout == "Thanks for the args! ['--foo', 'cheese']\n"
     assert result.stderr == ""
 
 
 def test_script_boolean_flag(run_poe):
-    result = run_poe(
-        "booleans", "--non", "--tru", "--fal", "--txt", project="scripts", env=no_venv
-    )
+    result = run_poe("booleans", "--non", "--tru", "--fal", "--txt", project="scripts")
     assert result.capture == "Poe => booleans --non --tru --fal --txt\n"
     assert result.stdout == (
         "args ()\nkwargs {'non': True, 'tru': False, 'fal': True, 'txt': False}\n"
@@ -641,7 +605,7 @@ def test_script_boolean_flag(run_poe):
 
 
 def test_script_boolean_flag_default_value(run_poe):
-    result = run_poe("booleans", project="scripts", env=no_venv)
+    result = run_poe("booleans", project="scripts")
     assert result.capture == "Poe => booleans\n"
     assert result.stdout == (
         "args ()\nkwargs {'non': False, 'tru': True, 'fal': False, 'txt': True}\n"
@@ -650,7 +614,7 @@ def test_script_boolean_flag_default_value(run_poe):
 
 def test_script_boolean_flag_partial(run_poe):
     """--non toggles False->True, --tru negates True->False, fal keeps default False"""
-    result = run_poe("bool_partial", "--non", "--tru", project="scripts", env=no_venv)
+    result = run_poe("bool_partial", "--non", "--tru", project="scripts")
     assert result.capture == "Poe => bool_partial --non --tru\n"
     assert result.stdout == (
         "args ()\nkwargs {'non': True, 'tru': False, 'fal': False}\n"
@@ -658,7 +622,7 @@ def test_script_boolean_flag_partial(run_poe):
 
 
 def test_script_env_access_uses_typed_and_environ_channels(run_poe):
-    result = run_poe("bool_env_access", project="scripts", env=no_venv)
+    result = run_poe("bool_env_access", project="scripts")
     assert result.capture == "Poe => bool_env_access\n"
     assert result.stdout == (
         "args ()\nkwargs {'typed': True, 'present': True, 'value': 'True'}\n"
@@ -666,7 +630,7 @@ def test_script_env_access_uses_typed_and_environ_channels(run_poe):
 
 
 def test_script_env_access_unset_bool_arg_preserves_typed_false(run_poe):
-    result = run_poe("bool_env_access", "--MY_FLAG", project="scripts", env=no_venv)
+    result = run_poe("bool_env_access", "--MY_FLAG", project="scripts")
     assert result.capture == "Poe => bool_env_access --MY_FLAG\n"
     assert result.stdout == (
         "args ()\nkwargs {'typed': False, 'present': False, 'value': None}\n"
@@ -675,18 +639,14 @@ def test_script_env_access_unset_bool_arg_preserves_typed_false(run_poe):
 
 def test_script_task_extra_args_available_as_list_via_extra_args_var(run_poe):
     """Free args are available as _extra_args (list[str]) in script task expressions"""
-    result = run_poe(
-        "echo-extra-args-script", "foo", "bar", project="scripts", env=no_venv
-    )
+    result = run_poe("echo-extra-args-script", "foo", "bar", project="scripts")
     assert result.capture == "Poe => echo-extra-args-script foo bar\n"
     assert result.stdout == "str: foo\nstr: bar\n"
     assert result.stderr == ""
 
 
 def test_script_task_method_call_on_arg(run_poe):
-    result = run_poe(
-        "method-on-arg-script", "--name", "ab", project="scripts", env=no_venv
-    )
+    result = run_poe("method-on-arg-script", "--name", "ab", project="scripts")
     assert result.capture == "Poe => method-on-arg-script --name ab\n"
     assert result.stdout == "args ('AB', 'X')\nkwargs {}\n"
     assert result.stderr == ""
@@ -696,7 +656,7 @@ def test_script_task_extra_args_empty_list_without_free_args(run_poe):
     """
     _extra_args is an empty list when no free args are passed
     """
-    result = run_poe("echo-extra-args-list-script", project="scripts", env=no_venv)
+    result = run_poe("echo-extra-args-list-script", project="scripts")
     assert result.capture == "Poe => echo-extra-args-list-script\n"
     assert result.stdout == "list: []\n"
     assert result.stderr == ""
@@ -717,7 +677,7 @@ def test_callable_script_task_finds_src_layout_modules(temp_pyproject, run_poe):
         script = "mypkg:main"
         """)
     _build_src_layout(project_path)
-    result = run_poe("run", cwd=project_path, env=no_venv)
+    result = run_poe("run", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
     assert "callable ok" in result.stdout
 
@@ -731,7 +691,7 @@ def test_callable_script_task_finds_src_layout_modules_with_cwd(
         cwd = "subdir"
         """)
     _build_src_layout(project_path, with_subdir=True)
-    result = run_poe("run", cwd=project_path, env=no_venv)
+    result = run_poe("run", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
     assert "callable ok" in result.stdout
 
@@ -743,7 +703,7 @@ def test_module_script_task_finds_src_layout_modules_with_cwd(temp_pyproject, ru
         cwd = "subdir"
         """)
     _build_src_layout(project_path, with_subdir=True)
-    result = run_poe("run", cwd=project_path, env=no_venv)
+    result = run_poe("run", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
     assert "module ok" in result.stdout
 
@@ -1063,7 +1023,7 @@ def test_bare_script_subtask_receives_only_own_args_as_kwargs(temp_pyproject, ru
         "def run_tests(target):\n"
         "    print('test', target)\n",
     )
-    result = run_poe("check", "--target", "foo", cwd=project_path, env=no_venv)
+    result = run_poe("check", "--target", "foo", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
     assert result.capture == "Poe => build foo\nPoe => 'check[1]'\n"
     assert result.stdout == "build foo\ntest foo\n"
@@ -1085,7 +1045,7 @@ def test_bare_script_own_arg_shares_name_with_parent_arg(temp_pyproject, run_poe
         args = ["flavor"]
         """)
     _write_module(project_path, "util", "def show(**kwargs):\n    print(kwargs)\n")
-    result = run_poe("all", "--flavor", "parent", cwd=project_path, env=no_venv)
+    result = run_poe("all", "--flavor", "parent", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "{'flavor': 'own'}\n"
     assert result.stderr == ""
@@ -1133,19 +1093,17 @@ def test_inline_bare_script_gets_no_kwargs_from_parent_args(
         "    print(bool(kwargs))\n",
     )
     if task_name == "seq":
-        result = run_poe("seq", "--flavor", "sweet", cwd=project_path, env=no_venv)
+        result = run_poe("seq", "--flavor", "sweet", cwd=project_path)
         assert result.code == 0, result.capture + result.stderr
         assert result.stdout == "() {}\n('sweet',) {}\n"
     else:
-        result = run_poe("pick", "--flavor", "plain", cwd=project_path, env=no_venv)
+        result = run_poe("pick", "--flavor", "plain", cwd=project_path)
         assert result.code == 0, result.capture + result.stderr
         assert result.stdout == "() {}\n"
-        result = run_poe("pick", "--flavor", "sweet", cwd=project_path, env=no_venv)
+        result = run_poe("pick", "--flavor", "sweet", cwd=project_path)
         assert result.code == 0, result.capture + result.stderr
         assert result.stdout == "('sweet',) {}\n"
-        result = run_poe(
-            "pick-by-script", "--flavor", "sweet", cwd=project_path, env=no_venv
-        )
+        result = run_poe("pick-by-script", "--flavor", "sweet", cwd=project_path)
         assert result.code == 0, result.capture + result.stderr
         assert result.stdout == "('sweet',) {}\n"
     assert result.stderr == ""
@@ -1170,7 +1128,7 @@ def test_bare_script_ref_target_without_args_gets_no_kwargs(temp_pyproject, run_
         "myapp",
         "import os\ndef run():\n    print('PORT', os.environ['PORT'])\n",
     )
-    result = run_poe("run", "--favorite_number", "42", cwd=project_path, env=no_venv)
+    result = run_poe("run", "--favorite_number", "42", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
     assert result.capture == "Poe => _serve\n"
     assert result.stdout == "PORT 42\n"

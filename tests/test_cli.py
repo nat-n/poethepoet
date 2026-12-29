@@ -142,7 +142,7 @@ def test_poe_env_vars_are_set(run_poe_subproc):
     for env_var in (
         "POE_VERBOSITY=0",
         "POE_CONF_DIR=",
-        "POE_ACTIVE=poetry",
+        "POE_ACTIVE=simple",
         "POE_CWD=",
         "POE_ROOT=",
         "POE_PWD=",

@@ -7,6 +7,7 @@ authors = ["Nat Noordanus <n@natn.me>"]
 packages = [{ include = "pkg" }]
 
 [tool.poe]
+executor = "simple"
 default_task_type = "script"
 default_array_item_task_type = "cmd"
 
