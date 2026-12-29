@@ -37,8 +37,8 @@ def test_call_with_directory(run_poe, projects):
     ), "echo task should be in help"
 
 
-def test_call_with_directory_set_via_env(run_poe_subproc, projects):
-    result = run_poe_subproc(env={"POE_PROJECT_DIR": str(projects["example"])}, cwd=".")
+def test_call_with_directory_set_via_env(run_poe, projects):
+    result = run_poe(env={"POE_PROJECT_DIR": str(projects["example"])}, cwd=".")
     assert result.code == 1, "Expected non-zero result"
     assert result.capture.startswith(f"Poe the Poet (version {__version__})"), (
         "Output should start with poe header line"

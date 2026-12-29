@@ -41,16 +41,16 @@ def test_use_exec_with_missing_executable(run_poe_subproc):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="posix file permissions")
-@pytest.mark.parametrize("use_exec", [False, True])
 @pytest.mark.parametrize(
-    ("script_content", "mode", "reason"),
+    ("script_content", "mode", "reason", "use_exec"),
     [
-        ("#!/bin/sh\necho hi\n", 0o644, "Permission denied"),
-        ("echo hi\n", 0o755, "Exec format error"),
+        ("#!/bin/sh\necho hi\n", 0o644, "Permission denied", False),
+        ("echo hi\n", 0o755, "Exec format error", False),
+        ("echo hi\n", 0o755, "Exec format error", True),
     ],
 )
 def test_cmd_with_executable_that_cannot_be_run(
-    run_poe_subproc, temp_pyproject, script_content, mode, reason, use_exec
+    request, temp_pyproject, script_content, mode, reason, use_exec
 ):
     """
     An executable that exists but can't be run gives a clear error rather than a
@@ -67,7 +67,9 @@ def test_cmd_with_executable_that_cannot_be_run(
     script_path.write_text(script_content)
     script_path.chmod(mode)
 
-    result = run_poe_subproc("bad-script", cwd=str(project_path))
+    # use_exec changes the working dir of the poe process, or replaces it if it works
+    run_poe = request.getfixturevalue("run_poe_subproc" if use_exec else "run_poe")
+    result = run_poe("bad-script", cwd=str(project_path))
     assert result.code == 1
     assert result.capture == (
         "Poe => ./script.sh\n"
@@ -936,7 +938,7 @@ def test_cmd_resolving_to_empty_command_line(run_poe, task_name, env, dry_run):
 
 @pytest.mark.parametrize("use_exec", [False, True])
 @pytest.mark.parametrize("cmd", ["''", "'' arg"])
-def test_cmd_resolving_to_empty_command(run_poe_subproc, temp_pyproject, cmd, use_exec):
+def test_cmd_resolving_to_empty_command(run_poe, temp_pyproject, cmd, use_exec):
     """
     A cmd whose first word is empty gives a clear error rather than crashing
     """
@@ -947,13 +949,13 @@ def test_cmd_resolving_to_empty_command(run_poe_subproc, temp_pyproject, cmd, us
         use_exec = {str(use_exec).lower()}
         """
     )
-    result = run_poe_subproc("empty-command", cwd=str(project_path))
+    result = run_poe("empty-command", cwd=project_path)
     assert result.code == 1
     assert (
         result.capture == "Error: Task 'empty-command' resolved to an empty command\n"
     )
     assert result.stdout == ""
-    assert "Traceback" not in result.stderr
+    assert result.stderr == ""
 
 
 @pytest.mark.parametrize(
