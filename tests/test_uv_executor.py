@@ -1,5 +1,6 @@
 import os
 import shutil
+from itertools import pairwise
 
 import pytest
 
@@ -237,3 +238,29 @@ def test_uv_executor_passes_uv_run_options_from_cli(
     _assert_uv_options_present(lines)
     assert lines.count("--group=ci") == 1
     assert lines.count("--group=docs") == 1
+
+
+def test_executor_opt_overrides_configured_options(
+    run_poe, temp_pyproject, mock_uv_path
+):
+    """
+    Options from the cli replace those of the task, and others are left as they were
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.show-uv-args]
+        cmd = "poe_test_echo hi"
+        executor = { type = "uv", with = "pytest", isolated = true, locked = true }
+        """)
+    result = run_poe(
+        *("-X", "with=ruff", "-X", "with=mypy", "-X", "with=tox"),
+        *("-X", "isolated=false"),
+        "show-uv-args",
+        cwd=project_path,
+        env={"PATH": f"{mock_uv_path}{os.pathsep}{os.environ.get('PATH', '')}"},
+    )
+    # The mock uv prints one arg per line, but on windows it also splits them on "="
+    uv_args = result.stdout.replace("=", "\n").splitlines()
+    with_values = [value for option, value in pairwise(uv_args) if option == "--with"]
+    assert with_values == ["ruff", "mypy", "tox"]
+    assert "--isolated" not in uv_args
+    assert "--locked" in uv_args
