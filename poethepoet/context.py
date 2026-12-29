@@ -347,7 +347,7 @@ class RunContext:
                 continue
             layer_type = layer_config.get("type")
             if layer_type is not None and layer_type != final_type and level < 3:
-                # Config for a different executor type doesn't apply
+                # Any config that explicitly contradicts the final type will be ignored
                 continue
             for option, option_value in layer_config.items():
                 if option == "type" or option in accepted_options:
