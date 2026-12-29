@@ -263,6 +263,8 @@ class TestBashGlobalOptions:
         assert any(opt.startswith("-") for opt in result.compreply)
         # Common options should be present
         assert "-h" in result.compreply or "--help" in result.compreply
+        # --root is deprecated
+        assert "--root" not in result.compreply
 
     def test_global_options_with_double_dash(self, bash_harness, completion_script):
         """poe --<TAB> should show long options."""

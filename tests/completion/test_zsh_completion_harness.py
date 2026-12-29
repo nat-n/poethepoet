@@ -369,12 +369,7 @@ class TestZshCompletionE2E:
         )
 
         assert result.arguments_called
-        output_specs = [s for s in result.arguments_specs if "--output" in s]
-        assert output_specs, "Should have --output in specs"
-        for spec in output_specs:
-            assert "--output=[" in spec, (
-                f"Single value option should have '=' for --option=value style: {spec}"
-            )
+        assert "--output=[Output dir]:value:()" in result.arguments_specs
 
     # ========== Task-specific options isolation tests ==========
 
