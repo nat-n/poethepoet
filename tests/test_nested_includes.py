@@ -261,3 +261,25 @@ def test_recursive_false_on_root_include(run_poe):
     result = run_poe(project="nested_includes")
     assert "nr_child_task" in result.capture
     assert "nr_grandchild_task" not in result.capture
+
+
+# -- Relative cwd --
+
+
+def test_nested_include_cwd_is_relative_to_parent_file(run_poe, temp_pyproject):
+    """
+    The cwd of an include in an included file is resolved relative to that file, like
+    its path, rather than relative to the project root.
+    """
+    project_path = temp_pyproject('tool.poe.include = "subdir/parent.toml"').resolve()
+    parent_dir = project_path / "subdir"
+    for work_dir in (project_path / "work", parent_dir / "work"):
+        work_dir.mkdir(parents=True)
+    parent_dir.joinpath("parent.toml").write_text(
+        'tool.poe.include = { path = "child.toml", cwd = "work" }'
+    )
+    parent_dir.joinpath("child.toml").write_text('tool.poe.tasks.pwd = "poe_test_pwd"')
+
+    result = run_poe("pwd", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == f"{parent_dir / 'work'}\n"
