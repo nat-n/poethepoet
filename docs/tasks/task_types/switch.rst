@@ -21,8 +21,6 @@ In the above example the control task is an :doc:`expression <expr>` that checks
 
 A ``case`` may be a string, number or boolean, and is converted with Python's ``str()`` before it's compared with the control task's output, so ``case = true`` matches ``True`` but not ``true``.
 
-If the selected case task fails then the switch task fails too, with the same error or exit code.
-
 
 Available task options
 ----------------------
