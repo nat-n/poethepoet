@@ -385,8 +385,13 @@ def run_poe_main(capsys, monkeypatch, projects):
     return run_poe_main
 
 
-def run_poetry(use_venv, poe_project_path, version):
-    venv_location = poe_project_path / "tests" / "temp" / f"poetry_venv_{version}"
+@pytest.fixture(scope="session", params=["1.8.2", "2.0.0"], ids="poetry-{}".format)
+def run_poetry(request, use_virtualenv, poe_project_path, tmp_path_factory):
+    """
+    Return a function that runs a version of poetry which has this project installed as
+    a plugin. Fixture projects use the same virtualenv as poetry itself.
+    """
+    venv_location = tmp_path_factory.mktemp("poetry") / "venv"
 
     def run_poetry(
         args: list[str],
@@ -416,13 +421,13 @@ def run_poetry(use_venv, poe_project_path, version):
         print(result)  # when a test fails this is usually useful to debug
         return result
 
-    with use_venv(
+    with use_virtualenv(
         venv_location,
         [
             ".[poetry_plugin]",
-            f"./tests/fixtures/packages/poetry-{version}-py3-none-any.whl",
+            f"./tests/fixtures/packages/poetry-{request.param}-py3-none-any.whl",
+            "./tests/fixtures/packages/cowpy-1.1.5-py3-none-any.whl",
         ],
-        require_empty=True,
     ):
         if (smoke_test_result := run_poetry(["--version"], cwd=poe_project_path)).code:
             pytest.skip(
@@ -434,16 +439,6 @@ def run_poetry(use_venv, poe_project_path, version):
                 )
             )
         yield run_poetry
-
-
-@pytest.fixture(scope="session")
-def run_poetry_1(use_venv, poe_project_path):
-    yield from run_poetry(use_venv, poe_project_path, version="1.8.2")
-
-
-@pytest.fixture(scope="session")
-def run_poetry_2(use_venv, poe_project_path):
-    yield from run_poetry(use_venv, poe_project_path, version="2.0.0")
 
 
 @pytest.fixture(scope="session")
