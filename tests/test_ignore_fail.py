@@ -267,11 +267,12 @@ def test_nested_without_ignore(generate_pyproject, run_poe):
 
 def test_nested_lvl1_return_non_zero(generate_pyproject, run_poe):
     project_path = generate_pyproject(lvl1_ignore_fail="return_non_zero")
-    result = run_poe("lvl1_seq", cwd=project_path)
+    result = run_poe("lvl2_seq", cwd=project_path)
     assert result.code == 1, "Expected non-zero result"
     assert "task 1 error" in result.capture, "Expected first task in log"
     assert "task 2 error" in result.capture, "Expected second task in log"
-    assert "task 3 success" in result.capture, "Expected third task in log"
+    assert result.stdout.count("task 3 success") == 1, "Only lvl1_seq should run task 3"
+    assert "Sequence aborted after failed subtask 'lvl1_seq'" in result.capture
     assert "Subtasks 'task_1', 'task_2' returned non-zero exit status" in result.capture
 
 
@@ -534,12 +535,10 @@ def test_ref_parallel_return_non_zero(generate_composed_pyproject, run_poe):
     project_path = generate_composed_pyproject()
     result = run_poe("ref_par_return_non_zero", cwd=project_path)
     assert result.code == 1, "Expected non-zero result"
+    # The subtasks may fail in either order
     possible_msgs = (
         "Subtasks 'child_fail_a', 'child_fail_b' returned non-zero exit status",
         "Subtasks 'child_fail_b', 'child_fail_a' returned non-zero exit status",
-        # Only one subtask may complete before the parallel task is aborted
-        "Subtask 'child_fail_a' returned non-zero exit status",
-        "Subtask 'child_fail_b' returned non-zero exit status",
     )
     assert any(msg in result.capture for msg in possible_msgs)
 
@@ -551,9 +550,6 @@ def test_ref_parallel_return_non_zero_ignore(generate_composed_pyproject, run_po
     possible_msgs = (
         "Warning: Subtasks 'child_fail_a', 'child_fail_b' returned non-zero exit status",  # noqa: E501
         "Warning: Subtasks 'child_fail_b', 'child_fail_a' returned non-zero exit status",  # noqa: E501
-        # On Windows only one subtask may complete before the parallel task is aborted
-        "Warning: Subtask 'child_fail_a' returned non-zero exit status",
-        "Warning: Subtask 'child_fail_b' returned non-zero exit status",
     )
     assert any(msg in result.capture for msg in possible_msgs)
 

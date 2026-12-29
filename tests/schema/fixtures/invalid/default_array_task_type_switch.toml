@@ -1,0 +1,3 @@
+# expected_error: Invalid value for option 'default_array_task_type'
+[tool.poe]
+default_array_task_type = "switch"

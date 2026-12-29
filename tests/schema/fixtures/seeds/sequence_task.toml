@@ -1,0 +1,4 @@
+[tool.poe.tasks]
+clean = "rm -rf dist"
+build = { script = "build:main", print_result = true, help = "Run the build" }
+publish = ["build", "clean", { cmd = "echo done", ignore_fail = [1] }]

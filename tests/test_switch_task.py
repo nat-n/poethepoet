@@ -71,6 +71,7 @@ def test_switch_default_pass(run_poe):
 
 def test_switch_default_fail(run_poe):
     result = run_poe("default_fail", project="switch")
+    assert result.code == 1
     assert result.capture == (
         "Poe <= poe_test_echo nothing\n"
         "Error: Control value 'nothing' did not match any cases in switch task "
@@ -224,6 +225,7 @@ def test_switch_case_may_not_declare_uses_env(temp_pyproject, run_poe):
         uses_env = "_producer"
         """)
     result = run_poe("sw", cwd=project_path)
+    assert result.code == 1
     assert "Error: Invalid task 'sw'" in result.capture
     assert "Case 'a' includes incompatible option 'uses_env'" in result.capture
     assert result.stdout == ""

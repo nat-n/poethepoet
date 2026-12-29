@@ -3,11 +3,9 @@ import uuid
 import pytest
 
 
-def test_ref_task(run_poe, projects, esc_prefix, is_windows):
+def test_ref_task(run_poe, projects, is_windows):
     # This should be exactly the same as calling the echo task directly
-    result = run_poe(
-        "also_echo", "foo", "!", env={"POETRY_VIRTUALENVS_CREATE": "false"}
-    )
+    result = run_poe("also_echo", "foo", "!")
     if is_windows:
         assert result.capture == (  # windows paths need quotes
             "Poe => poe_test_echo "
@@ -244,6 +242,7 @@ def test_ref_bool_sequence_multilevel_negate(run_poe):
 
 def test_ref_error_on_sequence_with_capture_stdout(run_poe):
     result = run_poe("capture-sequence", project="refs_error")
+    assert result.code == 1
     assert "Error: Invalid task 'capture-sequence'" in result.capture
     assert (
         "Option 'capture_stdout' cannot be set on a ref task referencing 'sequence' "

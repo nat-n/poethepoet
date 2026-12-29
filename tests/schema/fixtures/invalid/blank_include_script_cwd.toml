@@ -1,0 +1,3 @@
+# expected_error: Option 'include_script' must have a value of type
+[tool.poe]
+include_script = { script = "tasks:get", cwd = "" }

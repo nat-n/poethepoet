@@ -1,0 +1,4 @@
+# expected_error: Option 'cwd' value ' ' does not match pattern
+[tool.poe.tasks.bad]
+cmd = "echo"
+cwd = " "

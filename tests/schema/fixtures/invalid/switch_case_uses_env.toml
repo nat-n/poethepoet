@@ -1,0 +1,4 @@
+# expected_error: includes incompatible option 'uses_env'
+[tool.poe.tasks]
+dep = "echo dep"
+bad = { control = "echo one", switch = [{ case = "one", cmd = "echo", uses_env = "dep" }] }

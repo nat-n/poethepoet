@@ -221,31 +221,6 @@ def test_expr_task_extra_args_combined_with_named_arg(run_poe):
 # ---------------------------------------------------------------------------
 
 
-def test_expr_default_operator_in_env(temp_pyproject, run_poe):
-    """
-    ${VAR:-default} in an expr task's env: uses the default when the var is
-    unset, and the var's value when set.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.show]
-        expr = "'hello ' + ${GREETING}"
-
-        [tool.poe.tasks.show.env]
-        GREETING = "${POE_TEST_NAME:-world}"
-        """)
-    # When POE_TEST_NAME is unset, the default "world" is used
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "hello world\n"
-    assert result.stderr == ""
-
-    # When POE_TEST_NAME is set, its value is used instead
-    result = run_poe("show", cwd=project_path, env={"POE_TEST_NAME": "alice"})
-    assert result.code == 0
-    assert result.stdout == "hello alice\n"
-    assert result.stderr == ""
-
-
 def test_expr_operator_operands_are_string_values(temp_pyproject, run_poe):
     """
     An expansion with the :- or :+ operator evaluates to one string value, whichever
@@ -307,11 +282,14 @@ def test_expr_operator_operand_quoting(temp_pyproject, run_poe):
 def test_expr_operator_operand_with_nested_expansion(temp_pyproject, run_poe):
     """
     A nested expansion inside an operator operand is part of the operand's string
-    value.
+    value, and may have an operator itself.
     """
     project_path = temp_pyproject("""
         [tool.poe.tasks.nested]
         expr = "(${POE_TEST_A:-pre-${POE_TEST_B}}, ${POE_TEST_A:+${POE_TEST_B}-post})"
+
+        [tool.poe.tasks.nested-operators]
+        expr = "(${POE_TEST_A:-${POE_TEST_B:-42}}, ${POE_TEST_A:-${POE_TEST_B:+99}})"
         """)
     result = run_poe("nested", cwd=project_path)
     assert result.code == 0, result.capture + result.stderr
@@ -335,6 +313,16 @@ def test_expr_operator_operand_with_nested_expansion(temp_pyproject, run_poe):
     )
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "('a', 'b-post')\n"
+    assert result.stderr == ""
+
+    result = run_poe("nested-operators", cwd=project_path, env={"POE_TEST_B": ""})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('42', '')\n"
+    assert result.stderr == ""
+
+    result = run_poe("nested-operators", cwd=project_path, env={"POE_TEST_B": "b"})
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "('b', '99')\n"
     assert result.stderr == ""
 
 
@@ -775,31 +763,6 @@ def test_expr_operator_values_dont_collide_with_vars(temp_pyproject, run_poe):
     assert result.stderr == ""
 
 
-def test_expr_alternate_operator_in_env(temp_pyproject, run_poe):
-    """
-    ${VAR:+alternate} in an expr task's env: uses the alternate when the var
-    is set, and empty string when unset.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.show]
-        expr = "'mode: ' + ${MODE}"
-
-        [tool.poe.tasks.show.env]
-        MODE = "${DEBUG:+debug}"
-        """)
-    # When DEBUG is set, the alternate "debug" is used
-    result = run_poe("show", cwd=project_path, env={"DEBUG": "1"})
-    assert result.code == 0
-    assert result.stdout == "mode: debug\n"
-    assert result.stderr == ""
-
-    # When DEBUG is unset, the result is empty
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "mode: \n"
-    assert result.stderr == ""
-
-
 def test_expr_method_call_on_arg(run_poe):
     result = run_poe("method-on-arg", "--name", "Ab", project="expr")
     assert result.capture == (
@@ -859,21 +822,6 @@ def test_expr_unset_env_var_is_empty_string(temp_pyproject, run_poe):
     assert result.stdout == "True\n"
 
 
-def test_expr_operator_depends_on_value_of_set_var(temp_pyproject, run_poe):
-    """
-    The default and alternate value operators treat a set but empty variable as
-    empty.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.ops]
-        expr = "(${POE_TEST_EMPTY:-1}, ${POE_TEST_EMPTY:+2})"
-        """)
-    result = run_poe("ops", cwd=project_path, env={"POE_TEST_EMPTY": ""})
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "('1', '')\n"
-    assert result.stderr == ""
-
-
 def test_expr_lazy_env_var(run_poe):
     """
     Lazily resolved variables like POE_GIT_DIR aren't mistaken for unset variables,
@@ -882,117 +830,4 @@ def test_expr_lazy_env_var(run_poe):
     result = run_poe("git-dir", project="expr")
     assert result.code == 0, result.capture + result.stderr
     assert result.stdout == "(True, 'True', True)\n"
-    assert result.stderr == ""
-
-
-def test_expr_alternate_operator_unset_var(temp_pyproject, run_poe):
-    """
-    An unset variable with the alternate value operator evaluates to an empty string
-    value, matching a set-but-empty variable rather than vanishing from source.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.ops]
-        expr = "(${POE_TEST_UNSET:-1}, ${POE_TEST_UNSET:+2})"
-
-        [tool.poe.tasks.fallback]
-        expr = "(${POE_TEST_UNSET:+True} or False,)"
-
-        [tool.poe.tasks.pair]
-        expr = "(${POE_TEST_UNSET:+1}, ${POE_TEST_SET:+2})"
-        """)
-    result = run_poe("ops", cwd=project_path)
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "('1', '')\n"
-    assert result.stderr == ""
-
-    result = run_poe("fallback", cwd=project_path)
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "(False,)\n"
-    assert result.stderr == ""
-
-    result = run_poe("fallback", cwd=project_path, env={"POE_TEST_UNSET": "1"})
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "('True',)\n"
-    assert result.stderr == ""
-
-    result = run_poe("pair", cwd=project_path, env={"POE_TEST_SET": "x"})
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "('', '2')\n"
-    assert result.stderr == ""
-
-
-def test_expr_nested_param_expansion_unset_var(temp_pyproject, run_poe):
-    """
-    A nested ${VAR} inside a :- or :+ operator argument evaluates to an empty string
-    when unset, rather than vanishing from the expression source.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.default-nested]
-        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER}} == ''"
-
-        [tool.poe.tasks.alt-nested]
-        expr = "${POE_TEST_OUTER:+${POE_TEST_INNER}} == ''"
-
-        [tool.poe.tasks.value-nested]
-        expr = "(${POE_TEST_OUTER:-${POE_TEST_INNER}},)"
-        """)
-    result = run_poe("default-nested", cwd=project_path)
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "True\n"
-    assert result.stderr == ""
-
-    result = run_poe("alt-nested", cwd=project_path, env={"POE_TEST_OUTER": "1"})
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "True\n"
-    assert result.stderr == ""
-
-    result = run_poe("value-nested", cwd=project_path, env={"POE_TEST_INNER": "val"})
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "('val',)\n"
-    assert result.stderr == ""
-
-
-def test_expr_nested_operator_empty_var(temp_pyproject, run_poe):
-    """
-    Nested :- and :+ operators inspect the actual env value of the inner variable
-    rather than the __env.<name> placeholder string.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.nested-default]
-        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER:-42}}"
-
-        [tool.poe.tasks.nested-alt]
-        expr = "${POE_TEST_OUTER:-${POE_TEST_INNER:+99}}"
-        """)
-    result = run_poe("nested-default", cwd=project_path, env={"POE_TEST_INNER": ""})
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "42\n"
-    assert result.stderr == ""
-
-    result = run_poe(
-        "nested-default",
-        cwd=project_path,
-        env={"POE_TEST_OUTER": "", "POE_TEST_INNER": ""},
-    )
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "42\n"
-    assert result.stderr == ""
-
-    result = run_poe(
-        "nested-default",
-        cwd=project_path,
-        env={"POE_TEST_OUTER": "first", "POE_TEST_INNER": ""},
-    )
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "first\n"
-    assert result.stderr == ""
-
-    result = run_poe("nested-alt", cwd=project_path, env={"POE_TEST_INNER": ""})
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "\n"
-    assert result.stderr == ""
-
-    result = run_poe("nested-alt", cwd=project_path, env={"POE_TEST_INNER": "1"})
-    assert result.code == 0, result.capture + result.stderr
-    assert result.stdout == "99\n"
     assert result.stderr == ""

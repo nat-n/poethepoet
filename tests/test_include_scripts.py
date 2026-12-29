@@ -3,9 +3,11 @@ import shutil
 import pytest
 
 
+@pytest.mark.skipif(not shutil.which("uv"), reason="No uv available")
 def test_docs_with_included_tasks(run_poe, projects):
     result = run_poe(project="include_scripts")
-    assert (
+    assert "Error:" not in result.capture
+    assert result.capture.endswith(
         "Configured tasks:\n"
         "  check-vars             \n"
         "  check-args             Checking that we can pass an arg\n"
@@ -20,7 +22,13 @@ def test_docs_with_included_tasks(run_poe, projects):
         "  cwd-again              \n"
         "  confdir-again          \n"
         "  package-task           \n"
-    ) in result.capture
+        "  check-vars-more        \n"
+        "  check-args-more        Checking that we can pass an arg\n"
+        "    --something          This is the arg\n"
+        "  script-executor-more   \n"
+        "  cwd-more               \n"
+        "  confdir-more           \n\n\n"
+    )
     assert result.stdout == ""
 
 
@@ -162,3 +170,58 @@ def test_include_script_item_of_invalid_type(run_poe, temp_pyproject, include_sc
     assert result.code == 1
     assert "Error: Option 'include_script" in result.capture
     assert "must have a value of type" in result.capture
+
+
+GENERATED_TASKS_MODULE = """
+import json
+
+print("importing the module may write to stdout")
+
+def get_tasks(prefix):
+    return {
+        "tasks": {
+            f"{prefix}-task": "poe_test_echo from script",
+            "shared-task": "poe_test_echo from script",
+        }
+    }
+
+def get_json():
+    return json.dumps({"tasks": {"json-task": "poe_test_echo from json"}})
+"""
+
+
+@pytest.fixture
+def generated_tasks_project(temp_pyproject):
+    project_path = temp_pyproject(
+        """
+        [tool.poe]
+        include_script = [
+          "generated_tasks:get_tasks(environ['TASK_PREFIX'])",
+          "generated_tasks:get_json",
+        ]
+        [tool.poe.tasks]
+        shared-task = "poe_test_echo from project"
+        """
+    )
+    src_path = project_path / "src"
+    src_path.mkdir()
+    src_path.joinpath("generated_tasks.py").write_text(GENERATED_TASKS_MODULE)
+    return project_path
+
+
+@pytest.mark.parametrize(
+    ("task_name", "expected_stdout"),
+    [
+        # Arguments of the function can use environ
+        ("dev-task", "from script\n"),
+        # The function may return a json string instead of a dict
+        ("json-task", "from json\n"),
+        # Tasks of the project take precedence
+        ("shared-task", "from project\n"),
+    ],
+)
+def test_include_script_tasks(
+    run_poe, generated_tasks_project, task_name, expected_stdout
+):
+    result = run_poe(task_name, cwd=generated_tasks_project, env={"TASK_PREFIX": "dev"})
+    assert result.stdout == expected_stdout

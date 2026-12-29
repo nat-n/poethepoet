@@ -254,57 +254,6 @@ def test_uses_env_dry_run(run_poe):
     assert result.stderr == ""
 
 
-def test_uses_env_error_on_unknown_task(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.consumer]
-        cmd = "poe_test_echo hi"
-        uses_env = "nope"
-        """)
-    result = run_poe("consumer", cwd=project_path)
-    assert "Error: Invalid task 'consumer'" in result.capture
-    assert (
-        "'uses_env' option includes reference to unknown task: 'nope'"
-    ) in result.capture
-    assert result.stdout == ""
-
-
-def test_uses_env_error_on_capture_stdout_task(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.tasks._producer]
-        cmd = "poe_test_echo hi"
-        capture_stdout = "out.txt"
-
-        [tool.poe.tasks.consumer]
-        cmd = "poe_test_echo hi"
-        uses_env = "_producer"
-        """)
-    result = run_poe("consumer", cwd=project_path)
-    assert "Error: Invalid task 'consumer'" in result.capture
-    assert (
-        "'uses_env' option references task with 'capture_stdout' option set: "
-        "'_producer'"
-    ) in result.capture
-    assert result.stdout == ""
-
-
-def test_uses_env_error_on_use_exec_task(temp_pyproject, run_poe):
-    project_path = temp_pyproject("""
-        [tool.poe.tasks._producer]
-        cmd = "poe_test_echo hi"
-        use_exec = true
-
-        [tool.poe.tasks.consumer]
-        cmd = "poe_test_echo hi"
-        uses_env = "_producer"
-        """)
-    result = run_poe("consumer", cwd=project_path)
-    assert "Error: Invalid task 'consumer'" in result.capture
-    assert (
-        "'uses_env' option references task with 'use_exec' set to true: '_producer'"
-    ) in result.capture
-    assert result.stdout == ""
-
-
 def test_uses_env_also_a_dep(run_poe):
     """
     A task referenced by both deps and uses_env is captured for the uses_env
@@ -316,117 +265,90 @@ def test_uses_env_also_a_dep(run_poe):
     assert "Got: s3cr3t" in result.stdout
 
 
-def test_uses_error_on_sequence_task(temp_pyproject, run_poe):
+@pytest.mark.parametrize(
+    ("option", "expected_error"),
+    [
+        (
+            'deps = ["nope"]',
+            "'deps' option includes reference to unknown task: 'nope'",
+        ),
+        (
+            'uses = { X = "nope" }',
+            "'uses' options includes reference to unknown task: 'nope'",
+        ),
+        (
+            'uses_env = "nope"',
+            "'uses_env' option includes reference to unknown task: 'nope'",
+        ),
+        ('uses = { 1X = "_ok" }', "'uses' option includes invalid key: '1X'"),
+        (
+            'deps = ["_exec"]',
+            "'deps' option includes reference to task with 'use_exec' set to true: "
+            "'_exec'",
+        ),
+        (
+            'uses = { X = "_exec" }',
+            "'uses' option references task with 'use_exec' set to true: '_exec'",
+        ),
+        (
+            'uses_env = "_exec"',
+            "'uses_env' option references task with 'use_exec' set to true: '_exec'",
+        ),
+        (
+            'uses = { X = "_to_file" }',
+            "'uses' option references task with 'capture_stdout' option set: "
+            "'_to_file'",
+        ),
+        (
+            'uses_env = "_to_file"',
+            "'uses_env' option references task with 'capture_stdout' option set: "
+            "'_to_file'",
+        ),
+        *(
+            (
+                option,
+                f"'{option_name}' option references task that does not support output "
+                f"capture: '{task_name}'",
+            )
+            # A ref or switch forwards capture to its target or cases, so it supports it
+            # only if they do
+            for task_name in ("_sequence", "_parallel", "_ref", "_switch")
+            for option_name, option in (
+                ("uses", f'uses = {{ X = "{task_name}" }}'),
+                ("uses_env", f'uses_env = "{task_name}"'),
+            )
+        ),
+    ],
+)
+def test_invalid_reference_to_upstream_task(
+    temp_pyproject, run_poe, option, expected_error
+):
     """
-    Referencing a sequence task via uses is rejected with a curated config
-    error at validation time, not an unhandled AssertionError at runtime.
+    References to upstream tasks that don't exist, or can't be used in the way that the
+    option requires, are rejected when loading the config rather than failing at runtime
     """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks._seq]
-        sequence = [{ cmd = "poe_test_echo A" }, { cmd = "poe_test_echo B" }]
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks]
+        _ok = "poe_test_echo ok"
+        _exec = {{ cmd = "poe_test_echo hi", use_exec = true }}
+        _to_file = {{ cmd = "poe_test_echo hi", capture_stdout = "out.txt" }}
+        _sequence.sequence = [{{ cmd = "poe_test_echo A" }}]
+        _parallel.parallel = [{{ cmd = "poe_test_echo A" }}]
+        _ref.ref = "_sequence"
 
-        [tool.poe.tasks.consumer]
-        cmd = "poe_test_echo hi"
-        uses = { X = "_seq" }
-        """)
-    result = run_poe("consumer", cwd=project_path)
-    assert "Error: Invalid task 'consumer'" in result.capture
-    assert (
-        "'uses' option references task that does not support output capture: '_seq'"
-    ) in result.capture
-    assert result.stdout == ""
-
-
-def test_uses_env_error_on_sequence_task(temp_pyproject, run_poe):
-    """
-    Referencing a sequence task via uses_env is rejected with a curated config
-    error at validation time, not an unhandled AssertionError at runtime.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks._seq]
-        sequence = [{ cmd = "poe_test_echo A" }, { cmd = "poe_test_echo B" }]
-
-        [tool.poe.tasks.consumer]
-        cmd = "poe_test_echo hi"
-        uses_env = "_seq"
-        """)
-    result = run_poe("consumer", cwd=project_path)
-    assert "Error: Invalid task 'consumer'" in result.capture
-    assert (
-        "'uses_env' option references task that does not support output capture: '_seq'"
-    ) in result.capture
-    assert result.stdout == ""
-
-
-def test_uses_env_error_on_parallel_task(temp_pyproject, run_poe):
-    """
-    Referencing a parallel task via uses_env is likewise rejected with a curated
-    config error rather than an unhandled AssertionError.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks._par]
-        parallel = [{ cmd = "poe_test_echo A" }, { cmd = "poe_test_echo B" }]
-
-        [tool.poe.tasks.consumer]
-        cmd = "poe_test_echo hi"
-        uses_env = "_par"
-        """)
-    result = run_poe("consumer", cwd=project_path)
-    assert "Error: Invalid task 'consumer'" in result.capture
-    assert (
-        "'uses_env' option references task that does not support output capture: '_par'"
-    ) in result.capture
-    assert result.stdout == ""
-
-
-def test_uses_env_via_ref_to_sequence_rejected(temp_pyproject, run_poe):
-    """
-    A ref forwards capture to its target, so uses_env referencing a ref that
-    points at a sequence is rejected at config time via the recursive
-    accepts_option check (rather than tracebacking at runtime).
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks._seq]
-        sequence = [{ cmd = "poe_test_echo A" }, { cmd = "poe_test_echo B" }]
-
-        [tool.poe.tasks._myref]
-        ref = "_seq"
-
-        [tool.poe.tasks.consumer]
-        cmd = "poe_test_echo hi"
-        uses_env = "_myref"
-        """)
-    result = run_poe("consumer", cwd=project_path)
-    assert "Error: Invalid task 'consumer'" in result.capture
-    assert (
-        "'uses_env' option references task that does not support output capture:"
-        " '_myref'"
-    ) in result.capture
-    assert result.stdout == ""
-
-
-def test_uses_env_via_switch_with_sequence_case_rejected(temp_pyproject, run_poe):
-    """
-    A switch forwards capture to the selected case, so uses_env referencing a
-    switch with a non-capturable (sequence) case is rejected at config time.
-    """
-    project_path = temp_pyproject("""
-        [tool.poe.tasks.consumer]
-        cmd = "poe_test_echo hi"
-        uses_env = "_sw"
-
-        [tool.poe.tasks._sw]
+        [tool.poe.tasks._switch]
         control.expr = "1"
+        switch = [{{ case = "1", sequence = [{{ cmd = "poe_test_echo A" }}] }}]
 
-          [[tool.poe.tasks._sw.switch]]
-          case = "1"
-          sequence = [{ cmd = "poe_test_echo A" }]
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo hi"
+        {option}
         """)
     result = run_poe("consumer", cwd=project_path)
-    assert "Error: Invalid task 'consumer'" in result.capture
+    assert result.code == 1
     assert (
-        "'uses_env' option references task that does not support output capture: '_sw'"
-    ) in result.capture
+        f"Error: Invalid task 'consumer'\n     | {expected_error}\n" in result.capture
+    )
     assert result.stdout == ""
 
 
@@ -543,7 +465,8 @@ def test_shared_dep_is_not_a_cycle(temp_pyproject, run_poe):
         """)
     result = run_poe("a", cwd=project_path)
     assert result.code == 0, result.capture
-    assert result.stdout == "d\nb\nc\na\n"
+    first, *middle, last = result.output_lines
+    assert (first, sorted(middle), last) == ("d", ["b", "c"], "a")
 
 
 def test_task_reused_with_different_args_is_not_a_cycle(temp_pyproject, run_poe):

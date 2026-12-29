@@ -1,17 +1,14 @@
 """
-Tests for the `poethepoet.schema.write_schema` entry point and the
-`poe schema-build` task that wraps it with prettier post-processing.
+Tests for the `poethepoet.schema.write_schema` entry point, and the schema
+committed to the docs that `poe schema-build` generates with it.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
-import pytest
-
-from poethepoet.schema import write_schema
+from poethepoet.schema import build_schema, write_schema
 
 
 def test_write_schema_emits_valid_json_at_output_path(tmp_path: Path) -> None:
@@ -45,31 +42,12 @@ def test_write_schema_output_is_deterministic(tmp_path: Path) -> None:
     assert first == second
 
 
-@pytest.mark.schema
-@pytest.mark.skipif(
-    shutil.which("npx") is None,
-    reason="poe schema-build requires Node.js / npx for prettier post-processing",
-)
-def test_schema_build_task_uses_schemastore_key_order(run_poe) -> None:
+def test_committed_schema_is_up_to_date() -> None:
     """
-    Full `poe schema-build` pipeline (python generator + prettier
-    post-process) writes the committed schema with SchemaStore's
-    required prettier sort order — `$schema`, `$id`, `$comment` at the
-    top of the root object. Runs against the real project root so we
-    exercise the task definition contributors actually invoke.
+    The schema in the docs matches the one generated from the source. Its formatting is
+    checked by `poe schema-check-drift`.
     """
-    project_root = Path(__file__).resolve().parents[2]
-    result = run_poe("schema-build", cwd=project_root)
-    assert result.code == 0, f"schema-build failed:\n{result.capture}\n{result.stderr}"
-
-    lines = (project_root / "docs/_static/partial-poe.json").read_text().splitlines()
-    assert lines[0] == "{"
-    assert lines[1].lstrip().startswith('"$schema":'), (
-        f"Expected first property to be $schema, got: {lines[1]!r}"
-    )
-    assert lines[2].lstrip().startswith('"$id":'), (
-        f"Expected second property to be $id, got: {lines[2]!r}"
-    )
-    assert lines[3].lstrip().startswith('"$comment":'), (
-        f"Expected third property to be $comment, got: {lines[3]!r}"
+    committed_schema = Path(__file__).parents[2] / "docs/_static/partial-poe.json"
+    assert json.loads(committed_schema.read_bytes()) == build_schema(), (
+        "The committed schema is out of date, run `poe schema-build` to update it"
     )

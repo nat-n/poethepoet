@@ -1,8 +1,11 @@
 import asyncio
+from functools import partial
 
 import pytest
 
+from poethepoet.executor import task_run as task_run_module
 from poethepoet.executor.task_run import PoeTaskRun
+from poethepoet.shutdown import stop_process
 
 
 @pytest.fixture
@@ -92,8 +95,13 @@ async def test_kill_interrupts_processes_once_when_called_repeatedly(
 
 @pytest.mark.asyncio
 async def test_wait_includes_stopping_processes_of_a_killed_task_run(
-    fake_poe_process,
+    monkeypatch, fake_poe_process
 ):
+    monkeypatch.setattr(
+        task_run_module,
+        "stop_process",
+        partial(stop_process, escalation_interval_s=0.01),
+    )
     task_run = PoeTaskRun("test")
     await task_run.add_process(fake_poe_process(stops_on="terminate"))
     await task_run.finalize()

@@ -1,5 +1,3 @@
-# ruff: noqa: PT012
-
 """
 AI Generated tests, better than nothing for now.
 """
@@ -47,33 +45,6 @@ async def test_aclose_called_on_normal_completion():
 
 
 @pytest.mark.asyncio
-@pytest.mark.skip
-async def test_meta_generator_exception_closes_previously_added_sources():
-    # first source is long lived and should be closed when meta raises
-    closed = asyncio.Event()
-
-    async def long_gen():
-        try:
-            for i in range(100):
-                await asyncio.sleep(0.02)
-                yield ("long", i)
-        finally:
-            closed.set()
-
-    async def meta():
-        # yield a long-lived generator, then raise
-        yield long_gen()
-        await asyncio.sleep(0.01)
-        raise RuntimeError("meta boom")
-
-    with pytest.raises(RuntimeError):
-        async for _ in async_iter_merge(generator=meta(), buffer_length=2):
-            await asyncio.sleep(0)
-
-    await asyncio.wait_for(closed.wait(), timeout=1.0)
-
-
-@pytest.mark.asyncio
 async def test_consumer_break_triggers_producer_close():
     closed = asyncio.Event()
     async_gen = _make_async_gen(range(100), on_close=closed)()
@@ -103,25 +74,38 @@ async def test_many_sources_preserve_per_source_order():
 
 
 @pytest.mark.asyncio
-@pytest.mark.skip
-async def test_exception_from_dynamic_source_propagates_and_closes_others():
+async def test_sources_from_generator_are_merged():
+    """
+    More sources may be added by the generator while a source that was given directly
+    is still running.
+    """
+    all_sources_added = asyncio.Event()
+
+    async def initial_source():
+        yield "initial"
+        await all_sources_added.wait()
+
+    async def generate_sources():
+        yield _make_async_gen(["a1", "a2"])()
+        yield _make_async_gen(["b1", "b2"])()
+        all_sources_added.set()
+
+    merged = async_iter_merge(initial_source(), generator=generate_sources())
+    async with asyncio.timeout(5):
+        items = [item async for item in merged]
+    assert sorted(items) == ["a1", "a2", "b1", "b2", "initial"]
+
+
+@pytest.mark.asyncio
+async def test_exception_from_generated_source_propagates_and_closes_others():
     closed = asyncio.Event()
 
-    async def good():
-        try:
-            yield 1
-            await asyncio.sleep(0.05)
-            yield 2
-        finally:
-            closed.set()
+    async def generate_sources():
+        yield _make_raising_gen(RuntimeError("boom"))()
 
-    async def meta():
-        yield good()
-        await asyncio.sleep(0.01)
-        yield _make_raising_gen(RuntimeError("boom"), delay=0.01)()
-
-    with pytest.raises(RuntimeError):
-        async for _ in async_iter_merge(generator=meta(), buffer_length=3):
-            await asyncio.sleep(0)
+    initial_source = _make_async_gen(range(1000), on_close=closed)()
+    with pytest.raises(RuntimeError, match="boom"):
+        async for _ in async_iter_merge(initial_source, generator=generate_sources()):
+            pass
 
     await asyncio.wait_for(closed.wait(), timeout=1.0)

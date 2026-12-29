@@ -1,0 +1,4 @@
+# expected_error: includes incompatible option 'args'
+[tool.poe.tasks]
+dep = "echo dep"
+bad = { control = "echo one", switch = [{ case = "one", cmd = "echo", args = ["x"] }] }

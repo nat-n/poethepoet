@@ -1,0 +1,3 @@
+# expected_error: Content for CmdTask must be a str
+[tool.poe.groups.grp.tasks]
+bad.cmd = 9999

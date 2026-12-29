@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 
-def test_call_echo_task(run_poe_subproc, projects, esc_prefix, is_windows):
+def test_call_echo_task(run_poe_subproc, projects, is_windows):
     result = run_poe_subproc("echo", "foo", "!", project="cmds")
     if is_windows:
         assert result.capture == (
@@ -41,16 +41,16 @@ def test_use_exec_with_missing_executable(run_poe_subproc):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="posix file permissions")
-@pytest.mark.parametrize("use_exec", [False, True])
 @pytest.mark.parametrize(
-    ("script_content", "mode", "reason"),
+    ("script_content", "mode", "reason", "use_exec"),
     [
-        ("#!/bin/sh\necho hi\n", 0o644, "Permission denied"),
-        ("echo hi\n", 0o755, "Exec format error"),
+        ("#!/bin/sh\necho hi\n", 0o644, "Permission denied", False),
+        ("echo hi\n", 0o755, "Exec format error", False),
+        ("echo hi\n", 0o755, "Exec format error", True),
     ],
 )
 def test_cmd_with_executable_that_cannot_be_run(
-    run_poe_subproc, temp_pyproject, script_content, mode, reason, use_exec
+    request, temp_pyproject, script_content, mode, reason, use_exec
 ):
     """
     An executable that exists but can't be run gives a clear error rather than a
@@ -67,7 +67,9 @@ def test_cmd_with_executable_that_cannot_be_run(
     script_path.write_text(script_content)
     script_path.chmod(mode)
 
-    result = run_poe_subproc("bad-script", cwd=str(project_path))
+    # use_exec changes the working dir of the poe process, or replaces it if it works
+    run_poe = request.getfixturevalue("run_poe_subproc" if use_exec else "run_poe")
+    result = run_poe("bad-script", cwd=str(project_path))
     assert result.code == 1
     assert result.capture == (
         "Poe => ./script.sh\n"
@@ -178,6 +180,25 @@ def test_cmd_multiple_n_positional_absent_is_empty_not_error(run_poe):
     assert result.stderr == ""
 
 
+@pytest.mark.parametrize(
+    ("arg_def", "cli_args"),
+    [("positional = true", ()), ('options = ["--files"]', ("--files",))],
+    ids=["positional", "option"],
+)
+def test_required_multiple_arg_needs_a_value(
+    run_poe, temp_pyproject, arg_def, cli_args
+):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.show-files]
+        cmd = "poe_test_echo ${{files}}"
+        args = [{{ name = "files", required = true, multiple = true, {arg_def} }}]
+        """)
+    result = run_poe("show-files", *cli_args, cwd=project_path)
+    assert result.code == 1
+    assert "Error: Invalid arguments for task 'show-files'" in result.capture
+    assert result.stdout == ""
+
+
 def test_cmd_task_with_cwd_option(run_poe, poe_project_path):
     result = run_poe("cwd", project="cwd")
     assert result.capture == "Poe => poe_test_pwd\n"
@@ -225,7 +246,6 @@ def test_cmd_task_with_unset_var_in_cwd_is_an_error(run_poe):
 def test_cmd_task_runs_in_project_root_by_default(run_poe, poe_project_path, projects):
     result = run_poe(
         "default_pwd",
-        project="cwd",
         cwd=poe_project_path.joinpath(
             "tests", "fixtures", "cwd_project", "subdir", "foo"
         ),
@@ -235,10 +255,9 @@ def test_cmd_task_runs_in_project_root_by_default(run_poe, poe_project_path, pro
     assert result.stderr == ""
 
 
-def test_cmd_task_with_cwd_option_pwd(run_poe_subproc, poe_project_path):
-    result = run_poe_subproc(
+def test_cmd_task_with_cwd_option_pwd(run_poe, poe_project_path):
+    result = run_poe(
         "cwd_poe_pwd",
-        project="cwd",
         cwd=poe_project_path.joinpath(
             "tests", "fixtures", "cwd_project", "subdir", "foo"
         ),
@@ -254,17 +273,14 @@ def test_cmd_task_with_cwd_option_pwd(run_poe_subproc, poe_project_path):
     [("POE_PWD",), ("POE_CWD",), ("POE_PWD", "POE_CWD")],
     ids=["pwd", "cwd", "both"],
 )
-def test_cmd_task_with_cwd_option_pwd_override(
-    run_poe_subproc, poe_project_path, preset_vars
-):
+def test_cmd_task_with_cwd_option_pwd_override(run_poe, poe_project_path, preset_vars):
     """
     A POE_PWD inherited from the environment, e.g. from an outer poe process, is
     kept, as is its legacy alias POE_CWD
     """
     path_parts = ["tests", "fixtures", "cwd_project", "subdir", "bar"]
-    result = run_poe_subproc(
+    result = run_poe(
         "cwd_poe_pwd",
-        project="cwd",
         env={
             var_name: str(poe_project_path.joinpath(*path_parts))
             for var_name in preset_vars
@@ -340,14 +356,8 @@ def test_cmd_task_with_with_glob_arg_and_cwd(run_poe, poe_project_path, is_windo
     assert result.stderr == ""
 
 
-def test_cmd_with_capture_stdout(run_poe_subproc, projects, poe_project_path):
-    result = run_poe_subproc(
-        "-C",
-        str(projects["cmds"]),
-        "meeseeks",
-        project="cmds",
-        cwd=poe_project_path,
-    )
+def test_cmd_with_capture_stdout(run_poe, projects, tmp_path):
+    result = run_poe("-C", str(projects["cmds"]), "meeseeks", cwd=tmp_path)
     assert (
         result.capture
         == """Poe <= poe_test_echo 'I'"'"'m Mr. Meeseeks! Look at me!'\n"""
@@ -355,12 +365,8 @@ def test_cmd_with_capture_stdout(run_poe_subproc, projects, poe_project_path):
     assert result.stdout == ""
     assert result.stderr == ""
 
-    output_path = Path("message.txt")
-    try:
-        with output_path.open("r") as output_file:
-            assert output_file.read() == "I'm Mr. Meeseeks! Look at me!\n"
-    finally:
-        output_path.unlink()
+    output_path = tmp_path / "message.txt"
+    assert output_path.read_text() == "I'm Mr. Meeseeks! Look at me!\n"
 
 
 CAPTURE_PROJECT = """
@@ -545,6 +551,7 @@ def test_cmd_with_empty_glob_null(run_poe, is_windows):
 
 def test_cmd_with_empty_glob_fail(run_poe):
     result = run_poe("try-globs-fail", project="cmds")
+    assert result.code == 1
     assert result.capture.startswith(
         "Error: Glob pattern 'n*thing' did not match any files in working directory"
     )
@@ -706,6 +713,7 @@ def test_private_shorthand_arg_uses_stripped_inferred_option_names(run_poe):
 def test_private_shorthand_arg_old_option_name_is_rejected(run_poe):
     """The old inferred option form with the leading underscore is no longer accepted"""
     result = run_poe("private_shorthand_arg", "--_secret", "hidden", project="cmds")
+    assert result.code == 1
     assert "unrecognized arguments: --_secret hidden" in result.capture
     assert result.stdout == ""
     assert result.stderr == ""
@@ -909,6 +917,51 @@ def test_cmd_with_quoted_glob_stars_inside_path_component(run_poe, glob_project)
     assert result.stderr == ""
 
 
+@pytest.mark.parametrize(
+    ("cmd", "expect_warning"),
+    [
+        ("poe_test_fail 0 3 no_such_file*", True),
+        ("poe_test_fail 0 3 pyproject*", False),
+        ("poe_test_echo no_such_file*", False),
+    ],
+    ids=["unmatched", "matched", "not_failed"],
+)
+def test_cmd_failure_with_unmatched_glob_gives_a_warning(
+    run_poe, temp_pyproject, cmd, expect_warning
+):
+    """
+    If a cmd task fails then a glob that didn't match any files might be the cause
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks]
+        try-glob = "{cmd}"
+        """)
+    result = run_poe("try-glob", cwd=project_path)
+    assert result.code == (3 if "fail" in cmd else 0)
+    assert expect_warning == (
+        "Warning: Poe task failure may be related to a breaking change in poethepoet "
+        "0.36.0 in the default handling of unmatched glob patterns." in result.capture
+    )
+
+
+@pytest.mark.parametrize(
+    ("cmd", "expected_error"),
+    [
+        ("poe_test_echo one; poe_test_echo two", "includes multiple command lines"),
+        ("# poe_test_echo one", "does not include any command lines"),
+    ],
+)
+def test_cmd_must_be_one_command_line(run_poe, temp_pyproject, cmd, expected_error):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks]
+        bad = "{cmd}"
+        """)
+    result = run_poe("bad", cwd=project_path)
+    assert result.code == 1
+    assert f"Error: Invalid cmd task 'bad' {expected_error}\n" in result.capture
+    assert result.stdout == ""
+
+
 def test_cmd_parse_error_reports_one_based_position(run_poe, temp_pyproject):
     project_path = temp_pyproject(
         """
@@ -949,7 +1002,7 @@ def test_cmd_resolving_to_empty_command_line(run_poe, task_name, env, dry_run):
 
 @pytest.mark.parametrize("use_exec", [False, True])
 @pytest.mark.parametrize("cmd", ["''", "'' arg"])
-def test_cmd_resolving_to_empty_command(run_poe_subproc, temp_pyproject, cmd, use_exec):
+def test_cmd_resolving_to_empty_command(run_poe, temp_pyproject, cmd, use_exec):
     """
     A cmd whose first word is empty gives a clear error rather than crashing
     """
@@ -960,13 +1013,13 @@ def test_cmd_resolving_to_empty_command(run_poe_subproc, temp_pyproject, cmd, us
         use_exec = {str(use_exec).lower()}
         """
     )
-    result = run_poe_subproc("empty-command", cwd=str(project_path))
+    result = run_poe("empty-command", cwd=project_path)
     assert result.code == 1
     assert (
         result.capture == "Error: Task 'empty-command' resolved to an empty command\n"
     )
     assert result.stdout == ""
-    assert "Traceback" not in result.stderr
+    assert result.stderr == ""
 
 
 @pytest.mark.parametrize(

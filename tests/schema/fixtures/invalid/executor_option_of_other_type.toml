@@ -1,0 +1,3 @@
+# expected_error: Unrecognized option 'location'
+[tool.poe]
+executor = { type = "uv", location = ".venv" }

@@ -5,52 +5,54 @@ import pytest
 # -- Help output and heading precedence --
 
 
-def test_groups_in_help_output(run_poe, projects):
-    """Test that tasks are grouped correctly in help output."""
-    result = run_poe(cwd=projects["groups"])
-    assert result.code == 1, "Expected non-zero result when no task specified"
-
-    output = result.capture
-    lines = output.split("\n")
-
-    configured_tasks_idx = None
-    for i, line in enumerate(lines):
-        if "Configured tasks:" in line:
-            configured_tasks_idx = i
-            break
-    assert configured_tasks_idx is not None, "Should have 'Configured tasks:' section"
-
-    tasks_section = "\n".join(lines[configured_tasks_idx:])
-
-    # Ungrouped tasks appear first
-    uncategorized_idx = tasks_section.find("uncategorized")
-    assert uncategorized_idx > 0
-
-    # Group headings appear (not internal group names)
-    auth_idx = tasks_section.find(" Authentication")
-    docker_idx = tasks_section.find(" Docker")
-    static_typing_idx = tasks_section.find(" Static Typing")
-    assert auth_idx > 0
-    assert docker_idx > 0
-    assert static_typing_idx > 0
-    assert "static_typing" not in tasks_section, "Should use heading, not group name"
-
-    # Ungrouped before groups, groups sorted alphabetically
-    assert uncategorized_idx < auth_idx
-    assert auth_idx < docker_idx < static_typing_idx
-
-    # Tasks appear under their group headings
-    assert tasks_section.find("aws_login") > auth_idx
-    assert tasks_section.find("docker_start") > docker_idx
-    assert tasks_section.find("check") > static_typing_idx
-
-    # Tasks from included config appear under the same group headings
-    assert tasks_section.find("docker_logs") > docker_idx
-    assert tasks_section.find("lint") > static_typing_idx
-
-    # Project heading takes precedence (not "Docker (Extra)" or "Static Typing (Extra)")
-    assert "Docker (Extra)" not in tasks_section
-    assert "Static Typing (Extra)" not in tasks_section
+def test_groups_in_help_output(run_poe, temp_pyproject):
+    """
+    Tasks are listed under the heading of their group, after any ungrouped tasks. Tasks
+    from an included config join the group of the same name in the project config, which
+    also decides the heading.
+    """
+    project_path = temp_pyproject(
+        """
+        [tool.poe]
+        include = "extra.toml"
+        [tool.poe.tasks.build]
+        help = "Build it"
+        cmd = "poe_test_echo build"
+        [tool.poe.groups.docker]
+        heading = "Docker"
+        [tool.poe.groups.docker.tasks.docker_start]
+        help = "Start services"
+        cmd = "poe_test_echo start"
+        """
+    )
+    project_path.joinpath("extra.toml").write_text(
+        """
+        [tool.poe.groups.docker]
+        heading = "Docker (Extra)"
+        [tool.poe.groups.docker.tasks.docker_logs]
+        help = "Show logs"
+        cmd = "poe_test_echo logs"
+        [tool.poe.groups.auth]
+        heading = "Authentication"
+        [tool.poe.groups.auth.tasks.login]
+        help = "Log in"
+        cmd = "poe_test_echo login"
+        """
+    )
+    result = run_poe(cwd=project_path)
+    assert result.code == 1
+    assert result.capture.endswith(
+        "Configured tasks:\n"
+        "  build                 Build it\n"
+        "\n"
+        " Authentication\n"
+        "  login                 Log in\n"
+        "\n"
+        " Docker\n"
+        "  docker_start          Start services\n"
+        "  docker_logs           Show logs\n"
+        "\n\n"
+    )
 
 
 # -- Task execution (project and included groups) --

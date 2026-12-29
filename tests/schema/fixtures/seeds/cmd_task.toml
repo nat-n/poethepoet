@@ -1,0 +1,11 @@
+[tool.poe.tasks.greet]
+cmd = "echo ${name}"
+use_exec = false
+empty_glob = "null"
+capture_stdout = "out.log"
+args = [
+  "name",
+  { name = "count", options = ["-c", "--count"], type = "integer", default = 1, choices = [1, 2], help = "How many" },
+  { name = "loud", type = "boolean", true_string = "y", false_string = "n" },
+  { name = "rest", positional = true, multiple = true, required = false },
+]

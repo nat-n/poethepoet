@@ -1,0 +1,10 @@
+[tool.poe.tasks]
+build = "poetry build"
+
+[tool.poe.tasks.all]
+parallel = ["build", { cmd = "echo hi" }]
+prefix = "{name}"
+prefix_max = 8
+output_mode = "buffer"
+default_item_type = "ref"
+ignore_fail = "return_zero"

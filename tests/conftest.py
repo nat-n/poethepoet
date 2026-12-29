@@ -1,8 +1,6 @@
 import asyncio
-import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import sys
@@ -13,7 +11,7 @@ from collections.abc import Mapping
 from contextlib import contextmanager, suppress
 from io import StringIO
 from pathlib import Path
-from subprocess import PIPE, Popen, TimeoutExpired
+from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired
 from typing import Any, NamedTuple, cast
 
 import pytest
@@ -34,12 +32,6 @@ collect_ignore = ["temp"]
 @pytest.fixture(scope="session")
 def is_windows():
     return sys.platform == "win32"
-
-
-@pytest.fixture
-def delay_factor(request):
-    execution_count = getattr(request.node, "execution_count", 1)
-    return 2 ** (execution_count - 1)
 
 
 @pytest.fixture(scope="session")
@@ -168,6 +160,17 @@ def build_poe_test_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     return base_env
 
 
+def resolve_project_path(
+    projects: Mapping[str, Path], project: str | None, cwd: Path | str | None
+) -> Path | str:
+    """
+    Get the directory to run poe from, which a test gives as either the name of a
+    fixture project or a path. Defaults to the example project.
+    """
+    assert project is None or cwd is None, "Provide either project or cwd, not both"
+    return projects[project or "example"] if cwd is None else cwd
+
+
 @contextmanager
 def patched_environ(env: Mapping[str, str]):
     """
@@ -197,9 +200,9 @@ class PoeTestRunHandle(NamedTuple):
             task_out, task_err = self.process.communicate(timeout=timeout)
         except TimeoutExpired as error:
             returncode = 124
-            self.process.send_signal(signal.SIGINT)
             task_out = error.stdout or b""
             task_err = error.stderr or b""
+            self.close()
 
         with self.capture_path.open("rb") as output_file:
             captured_output = (
@@ -217,115 +220,112 @@ class PoeTestRunHandle(NamedTuple):
         print(result)  # when a test fails this is usually useful to debug
         return result
 
+    def close(self):
+        """
+        Stop the process if it's still running, letting it first stop its own
+        subprocesses if possible.
+        """
+        if self.process.poll() is None and sys.platform != "win32":
+            self.process.send_signal(signal.SIGINT)
+            with suppress(TimeoutExpired):
+                self.process.wait(timeout=5)
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+        for pipe in (self.process.stdout, self.process.stderr):
+            pipe.close()
+
+
+# Poe's own output goes to a separate file, so that tests can distinguish it from the
+# stderr of the tasks it runs
+POE_SUBPROC_SCRIPT = (
+    "import sys;"
+    "from poethepoet.app import PoeThePoet;"
+    "cwd, capture_path, *cli_args = sys.argv[1:];"
+    "poe = PoeThePoet(cwd=cwd, output=open(capture_path, 'w'));"
+    "sys.exit(poe(cli_args))"
+)
+
 
 @pytest.fixture
-def run_poe_subproc_handle(temp_file, is_windows):
-    coverage_setup = (
-        "from coverage import Coverage;"
-        rf"Coverage(data_file=r\"{PROJECT_ROOT.joinpath('.coverage')}\").start();"
-    )
-    wrapper_script_template = (
-        '"{coverage_setup}'
-        "import json;"
-        "from poethepoet.app import PoeThePoet;"
-        "from pathlib import Path;"
-        r"poe = PoeThePoet(cwd=r\"{cwd}\", config={config}, output={output});"
-        'exit(poe([{run_args}]));"'
-    )
+def run_poe_subproc_handle(temp_file):
+    """
+    Return a function that starts poe in a subprocess, and returns a handle for
+    interacting with it while it runs. It's stopped after the test if still running.
+    """
+    handles: list[PoeTestRunHandle] = []
 
     def run_poe_subproc_handle(
         *run_args: str,
         cwd: str,
-        config_arg: str = "None",
-        shell: bool = False,
-        coverage: bool = not is_windows,
         env: dict[str, str] | None = None,
     ) -> PoeTestRunHandle:
-        wrapper_script = wrapper_script_template.format(
-            coverage_setup=(coverage_setup if coverage else ""),
-            cwd=cwd,
-            config=config_arg,
-            run_args=",".join(f'r\\"{arg}\\"' for arg in run_args),
-            output=rf"open(r\"{temp_file}\", \"w\")",
-        )
-
-        subproc_env = build_poe_test_env(env)
-
-        if coverage:
-            subproc_env["COVERAGE_PROCESS_START"] = str(PROJECT_TOML)
-
         poeproc = Popen(
-            (
-                f"{sys.executable} -c {wrapper_script}"
-                if shell
-                else [sys.executable, "-c", *shlex.split(wrapper_script)]
-            ),
-            shell=shell,
+            [
+                sys.executable,
+                "-c",
+                POE_SUBPROC_SCRIPT,
+                str(cwd),
+                str(temp_file),
+                *run_args,
+            ],
             stdout=PIPE,
             stderr=PIPE,
-            env=subproc_env,
+            env=build_poe_test_env(env),
         )
-        return PoeTestRunHandle(
+        handle = PoeTestRunHandle(
             invocation=run_args,
             working_dir=cwd,
             process=poeproc,
             capture_path=temp_file,
         )
+        handles.append(handle)
+        return handle
 
-    return run_poe_subproc_handle
+    yield run_poe_subproc_handle
+
+    for handle in handles:
+        handle.close()
 
 
 @pytest.fixture
-def run_poe_subproc(run_poe_subproc_handle, projects, tmp_path, is_windows):
+def run_poe_subproc(run_poe_subproc_handle, projects):
     def run_poe_subproc(
         *run_args: str,
         cwd: str | None = None,
-        config: Mapping[str, Any] | None = None,
-        shell: bool = False,
-        coverage: bool = not is_windows,
         env: dict[str, str] | None = None,
         project: str | None = None,
         timeout: int = 30,
     ) -> PoeTestRunResult:
-        if cwd is None:
-            cwd = str(projects.get(project, projects["example"]))
+        cwd = str(resolve_project_path(projects, project, cwd))
 
-        if config is not None:
-            config_path = tmp_path.joinpath("tmp_test_config_file")
-            with config_path.open("w") as config_file:
-                json.dump(config, config_file)
-            config_arg = rf"json.load(open(r\"{config_path}\"))"
-
-        else:
-            config_arg = "None"
-
-        handle = run_poe_subproc_handle(
-            *run_args,
-            cwd=cwd,
-            config_arg=config_arg,
-            shell=shell,
-            coverage=coverage,
-            env=env,
-        )
-        result = handle.result(timeout=timeout)
-        print(result)  # when a test fails this is usually useful to debug
-        return result
+        handle = run_poe_subproc_handle(*run_args, cwd=cwd, env=env)
+        return handle.result(timeout=timeout)
 
     return run_poe_subproc
 
 
+def _refuse_exec(*args, **kwargs):
+    raise RuntimeError(
+        "A use_exec task would replace the test process, use run_poe_subproc instead"
+    )
+
+
 @pytest.fixture
-def run_poe(capfd, projects):
+def run_poe(capfd, projects, monkeypatch):
+    # Otherwise the remaining tests wouldn't run, without pytest reporting any problem
+    monkeypatch.setattr(os, "execvpe", _refuse_exec)
+
     def run_poe(
         *run_args: str,
-        cwd: Path | str = projects["example"],
+        cwd: Path | str | None = None,
         config: Mapping[str, Any] | None = None,
         project: str | None = None,
         config_name=None,
         program_name="poe",
         env: Mapping[str, str] | None = None,
     ) -> PoeTestRunResult:
-        cwd = projects.get(project, cwd)
+        cwd = resolve_project_path(projects, project, cwd)
         output_capture = StringIO()
         run_env = build_poe_test_env(env)
         with patched_environ(run_env):
@@ -353,35 +353,39 @@ def run_poe(capfd, projects):
 
 
 @pytest.fixture
-def run_poe_main(capsys, projects):
+def run_poe_main(capsys, monkeypatch, projects):
     def run_poe_main(
         *cli_args: str,
-        cwd: Path | str = projects["example"],
+        cwd: Path | str | None = None,
         project: str | None = None,
     ) -> PoeTestRunResult:
-        cwd = projects.get(project, cwd)
+        cwd = resolve_project_path(projects, project, cwd)
         from poethepoet import main
 
-        prev_cwd = os.getcwd()
-        os.chdir(cwd)
-        sys.argv = ("poe", *cli_args)
-        try:
-            main()
-            result = PoeTestRunResult(cli_args, 0, Path(cwd), "", *capsys.readouterr())
-        except SystemExit as error:
-            result = PoeTestRunResult(
-                cli_args, error.args[0], Path(cwd), "", *capsys.readouterr()
-            )
-        finally:
-            os.chdir(prev_cwd)
+        with monkeypatch.context() as patch:
+            patch.chdir(cwd)
+            patch.setattr(sys, "argv", ["poe", *cli_args])
+            try:
+                main()
+                exit_code = 0
+            except SystemExit as error:
+                exit_code = error.args[0]
+        result = PoeTestRunResult(
+            cli_args, exit_code, Path(cwd), "", *capsys.readouterr()
+        )
         print(result)
         return result
 
     return run_poe_main
 
 
-def run_poetry(use_venv, poe_project_path, version):
-    venv_location = poe_project_path / "tests" / "temp" / f"poetry_venv_{version}"
+@pytest.fixture(scope="session", params=["1.8.2", "2.0.0"], ids="poetry-{}".format)
+def run_poetry(request, use_virtualenv, poe_project_path, tmp_path_factory):
+    """
+    Return a function that runs a version of poetry which has this project installed as
+    a plugin. Fixture projects use the same virtualenv as poetry itself.
+    """
+    venv_location = tmp_path_factory.mktemp("poetry") / "venv"
 
     def run_poetry(
         args: list[str],
@@ -395,6 +399,7 @@ def run_poetry(use_venv, poe_project_path, version):
         poetry_proc = Popen(
             cmd,
             env=venv.get_env_vars({**os.environ, **(env or {})}),
+            stdin=DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             cwd=cwd,
@@ -411,13 +416,13 @@ def run_poetry(use_venv, poe_project_path, version):
         print(result)  # when a test fails this is usually useful to debug
         return result
 
-    with use_venv(
+    with use_virtualenv(
         venv_location,
         [
             ".[poetry_plugin]",
-            f"./tests/fixtures/packages/poetry-{version}-py3-none-any.whl",
+            f"./tests/fixtures/packages/poetry-{request.param}-py3-none-any.whl",
+            "./tests/fixtures/packages/cowpy-1.1.5-py3-none-any.whl",
         ],
-        require_empty=True,
     ):
         if (smoke_test_result := run_poetry(["--version"], cwd=poe_project_path)).code:
             pytest.skip(
@@ -432,31 +437,17 @@ def run_poetry(use_venv, poe_project_path, version):
 
 
 @pytest.fixture(scope="session")
-def run_poetry_1(use_venv, poe_project_path):
-    yield from run_poetry(use_venv, poe_project_path, version="1.8.2")
-
-
-@pytest.fixture(scope="session")
-def run_poetry_2(use_venv, poe_project_path):
-    yield from run_poetry(use_venv, poe_project_path, version="2.0.0")
-
-
-@pytest.fixture(scope="session")
-def esc_prefix(is_windows):
-    """
-    When executing on windows it's not necessary to escape the $ for variables
-    """
-    if is_windows:
-        return ""
-    return "\\"
-
-
-@pytest.fixture(scope="session")
 def install_into_virtualenv():
     def install_into_virtualenv(location: Path, contents: list[str]):
         venv = Virtualenv(location)
+        # uv is much faster than pip, but it's not required for running the tests
+        installer = (
+            (uv_path, "pip", "install", "--python", str(location))
+            if (uv_path := shutil.which("uv"))
+            else (venv.resolve_executable("pip"), "install")
+        )
         install_proc = Popen(
-            (venv.resolve_executable("pip"), "install", *contents),
+            (*installer, *contents),
             env=venv.get_env_vars(os.environ),
             stdout=PIPE,
             stderr=PIPE,
@@ -478,6 +469,7 @@ def use_venv(install_into_virtualenv):
         location: Path,
         contents: list[str] | None = None,
         require_empty: bool = False,
+        with_pip: bool = True,
     ):
         did_exist = location.is_dir()
         assert not require_empty or not did_exist, (
@@ -489,7 +481,7 @@ def use_venv(install_into_virtualenv):
             # create new venv
             venv.EnvBuilder(
                 symlinks=True,
-                with_pip=True,
+                with_pip=with_pip,
             ).create(str(location))
 
             if contents:
@@ -512,6 +504,7 @@ def use_virtualenv(install_into_virtualenv):
         location: Path,
         contents: list[str] | None = None,
         require_empty: bool = False,
+        with_pip: bool = True,
     ):
         did_exist = location.is_dir()
         assert not require_empty or not did_exist, (
@@ -525,7 +518,8 @@ def use_virtualenv(install_into_virtualenv):
 
         try:
             # create new virtualenv
-            virtualenv.cli_run([str(location)])
+            pip_args = () if with_pip else ("--without-pip",)
+            virtualenv.cli_run([str(location), *pip_args])
 
             if contents:
                 install_into_virtualenv(location, contents)

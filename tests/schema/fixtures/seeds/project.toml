@@ -1,0 +1,22 @@
+[tool.poe]
+default_task_type = "cmd"
+default_array_task_type = "sequence"
+default_array_item_task_type = "ref"
+envfile = [".env", { expected = "a.env", optional = ["b.env"] }]
+executor = { type = "uv", isolated = true, group = ["dev"] }
+poetry_command = ""
+poetry_hooks = { post_build = "clean" }
+shell_interpreter = ["bash", "sh"]
+verbosity = 1
+
+[tool.poe.env]
+PYTHONPATH = "src"
+LOG_LEVEL = { default = "info" }
+
+[tool.poe.groups.release]
+heading = "Release tasks"
+executor = { type = "simple" }
+
+[tool.poe.groups.release.tasks]
+tag = "git tag"
+announce = { ref = "tag", ignore_fail = true }

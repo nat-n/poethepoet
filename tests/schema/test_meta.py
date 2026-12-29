@@ -40,16 +40,6 @@ def test_root_additional_properties_false() -> None:
     assert schema["additionalProperties"] is False
 
 
-def test_every_definition_is_a_valid_subschema() -> None:
-    """
-    Each entry in `definitions` should itself be a valid JSON Schema
-    fragment (objects, arrays, refs, etc.).
-    """
-    schema = build_schema()
-    for name, definition in schema["definitions"].items():
-        assert isinstance(definition, dict), f"Definition {name!r} is not a dict"
-
-
 def test_no_dangling_refs() -> None:
     """
     Every $ref in the schema points at an existing entry in definitions.

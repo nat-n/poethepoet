@@ -28,7 +28,7 @@ jobs:
           python-version: 3.13
           cache: poetry
 
-      # poe schema-build (run by schema-check-drift and test-schema) shells out to
+      # poe schema-build (run by schema-check-drift) shells out to
       # `npx prettier` for SchemaStore-compatible formatting.
       - uses: actions/setup-node@v7
         with:
@@ -81,6 +81,13 @@ jobs:
 
       - name: Install dependencies
         run: poetry --ansi install --without docs --without ci
+
+      # Other jobs skip the tests for shells that the runner doesn't provide
+      - name: Install shells for completion tests
+        if: matrix.os == 'Ubuntu' && matrix.python-version == '3.13'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zsh fish
 
       - name: Run tests
         # Schema parity tests are excluded here — they're fast pure-Python

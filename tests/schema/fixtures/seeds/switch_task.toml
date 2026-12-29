@@ -1,0 +1,11 @@
+[tool.poe.tasks]
+build = "poetry build"
+
+[tool.poe.tasks.choose]
+control = { expr = "environ.get('ENV', 'dev')" }
+default = "fail"
+switch = [
+  { case = "dev", cmd = "echo dev" },
+  { case = ["staging", 1], sequence = ["build"] },
+  { ref = "build" },
+]

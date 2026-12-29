@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import gc
 import os
 import signal
@@ -6,22 +7,12 @@ import subprocess
 import sys
 import time
 import weakref
-from typing import Any, cast
 
 import pytest
 
+from poethepoet.executor import task_run
 from poethepoet.io import PoeIO
 from poethepoet.shutdown import ShutdownManager, signal_shutdown, stop_process
-
-
-def _wait_for_proc_exit(proc, timeout: float = 5.0) -> bool:
-    """Wait for a Popen process to exit, return True if it exited."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            return True
-        time.sleep(0.1)
-    return False
 
 
 def _wait_for_pid_exit(pid: int, timeout: float = 5.0) -> bool:
@@ -34,15 +25,6 @@ def _wait_for_pid_exit(pid: int, timeout: float = 5.0) -> bool:
             return True
         time.sleep(0.1)
     return False
-
-
-def _pid_exists(pid: int) -> bool:
-    """Check if a PID exists in the process table."""
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
 
 
 @pytest.fixture
@@ -194,96 +176,6 @@ def test_shutdown_keeps_track_of_processes_it_has_signalled(
     assert not shutdown_manager._tracked_processes()
 
 
-@pytest.fixture
-def long_running_task(run_poe_subproc_handle, temp_pyproject, tmp_path):
-    """Fixture that starts a long-running poe task and returns handles to check."""
-    pid_file = tmp_path / "child.pid"
-    # Use forward slashes for Windows compatibility in the command string
-    pid_file_str = str(pid_file).replace("\\", "/")
-    project_path = temp_pyproject(f"""
-        [tool.poe.tasks.hang]
-        cmd = "poe_test_delayed_echo_with_pidfile 60000 'done' '{pid_file_str}'"
-        """)
-
-    poe_handle = run_poe_subproc_handle("hang", cwd=str(project_path))
-
-    # Wait for child to start and write its PID
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline:
-        # Check if poe exited early (indicates task failure)
-        if poe_handle.process.poll() is not None:
-            stdout, stderr = poe_handle.process.communicate()
-            pytest.fail(
-                f"Poe exited early (code {poe_handle.process.returncode})\n"
-                f"pid_file_str: {pid_file_str}\n"
-                f"stdout: {stdout.decode(errors='replace')}\n"
-                f"stderr: {stderr.decode(errors='replace')}"
-            )
-        if pid_file.exists() and pid_file.stat().st_size > 0:
-            break
-        time.sleep(0.1)
-    else:
-        # Timeout - gather debug info
-        poll_result = poe_handle.process.poll()
-        stdout, stderr = b"", b""
-        if poll_result is not None:
-            stdout, stderr = poe_handle.process.communicate()
-        pytest.fail(
-            f"Child process did not write PID file in time\n"
-            f"pid_file_str: {pid_file_str}\n"
-            f"pid_file exists: {pid_file.exists()}\n"
-            f"poe poll(): {poll_result}\n"
-            f"stdout: {stdout.decode(errors='replace')}\n"
-            f"stderr: {stderr.decode(errors='replace')}"
-        )
-
-    child_pid = int(pid_file.read_text())
-
-    yield poe_handle, child_pid
-
-    # Cleanup: ensure processes are dead
-    if poe_handle.process.poll() is None:
-        poe_handle.process.kill()
-        poe_handle.process.wait()
-
-
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows does not have usable signals for this test"
-)
-def test_interrupt_terminates_task_and_children(long_running_task):
-    """Interrupt signal to poe should terminate both poe and its child processes."""
-    poe_handle, child_pid = long_running_task
-
-    # Verify both processes are running
-    assert poe_handle.process.poll() is None, "poe should be running"
-    assert _pid_exists(child_pid), "child should be running"
-
-    poe_handle.process.send_signal(signal.SIGINT)
-
-    # Both should exit
-    assert _wait_for_proc_exit(poe_handle.process), "poe should exit after interrupt"
-    poe_handle.process.wait()  # Reap zombie
-    assert _wait_for_pid_exit(child_pid), "child should exit after interrupt"
-
-
-@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="SIGHUP not available")
-def test_sighup_terminates_task_and_children(long_running_task):
-    """SIGHUP to poe should propagate to children and trigger shutdown."""
-    poe_handle, child_pid = long_running_task
-
-    # Verify both processes are running
-    assert poe_handle.process.poll() is None, "poe should be running"
-    assert _pid_exists(child_pid), "child should be running"
-
-    # Send SIGHUP
-    poe_handle.process.send_signal(cast("Any", signal).SIGHUP)
-
-    # Both should exit (SIGHUP propagates to children and triggers shutdown)
-    assert _wait_for_proc_exit(poe_handle.process), "poe should exit after SIGHUP"
-    poe_handle.process.wait()  # Reap zombie
-    assert _wait_for_pid_exit(child_pid), "child should exit after SIGHUP"
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 def test_task_killed_by_signal_exits_with_128_plus_signum(run_poe, temp_pyproject):
     project_path = temp_pyproject("""
@@ -295,9 +187,34 @@ def test_task_killed_by_signal_exits_with_128_plus_signum(run_poe, temp_pyprojec
     assert result.code == 128 + signal.SIGTERM
 
 
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
+def _fail_once_exists(path) -> str:
+    """
+    An inline task that fails with exit code 3 once the given file exists, i.e. once the
+    subtask that a test expects to be aborted is ready for it.
+    """
+    path_str = str(path).replace("\\", "/")
+    return f"""{{ interpreter = "python", shell = '''
+import os, sys, time
+while not (os.path.exists("{path_str}") and os.path.getsize("{path_str}")):
+    time.sleep(0.01)
+sys.exit(3)
+''' }}"""
+
+
+@pytest.fixture
+def fast_escalation(monkeypatch):
+    """
+    Escalate quickly from interrupting a subtask to killing it when a task is aborted
+    """
+    monkeypatch.setattr(
+        task_run,
+        "stop_process",
+        functools.partial(stop_process, escalation_interval_s=0.05),
+    )
+
+
 def test_parallel_abort_stops_processes_started_by_subtasks(
-    run_poe_subproc, temp_pyproject, tmp_path, delay_factor
+    run_poe, temp_pyproject, tmp_path
 ):
     """
     Aborting a parallel task also stops processes started by its subtasks, which
@@ -315,18 +232,18 @@ def test_parallel_abort_stops_processes_started_by_subtasks(
         grandchild = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(60)"]
         )
+        print("started", flush=True)
         with open("{pid_file_str}", "w") as pid_file:
             pid_file.write(str(grandchild.pid))
-        print("started", flush=True)
         time.sleep(60)
         '''
 
         [tool.poe.tasks.aborted]
-        parallel = ["spawner", {{ cmd = "poe_test_fail {1000 * delay_factor} 3" }}]
+        parallel = ["spawner", {_fail_once_exists(pid_file)}]
         """)
 
     start_time = time.monotonic()
-    result = run_poe_subproc("aborted", cwd=project_path, timeout=60)
+    result = run_poe("aborted", cwd=project_path)
 
     assert result.code == 3
     assert result.stdout == "spawner | started\n"
@@ -337,15 +254,15 @@ def test_parallel_abort_stops_processes_started_by_subtasks(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal handlers")
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_parallel_abort_interrupts_subtasks_like_ctrl_c(
-    run_poe_subproc, temp_pyproject, tmp_path, delay_factor
+    run_poe, temp_pyproject, tmp_path
 ):
     """
     Subtasks stopped by an abort are interrupted as by ctrl+c, giving them a chance
     to exit gracefully, and are interrupted only once.
     """
     log_file = tmp_path / "interrupts.log"
+    ready_file = tmp_path / "ready"
     project_path = temp_pyproject(f"""
         [tool.poe.tasks.graceful]
         interpreter = "python"
@@ -356,15 +273,16 @@ def test_parallel_abort_interrupts_subtasks_like_ctrl_c(
                 log.write("interrupted\\n")
             sys.exit(130)
         signal.signal(signal.SIGINT, on_interrupt)
-        print("ready", flush=True)
+        with open("{ready_file}", "w") as ready:
+            ready.write("ready")
         time.sleep(60)
         '''
 
         [tool.poe.tasks.aborted]
-        parallel = ["graceful", {{ cmd = "poe_test_fail {1000 * delay_factor} 3" }}]
+        parallel = ["graceful", {_fail_once_exists(ready_file)}]
         """)
 
-    result = run_poe_subproc("aborted", cwd=project_path, timeout=30)
+    result = run_poe("aborted", cwd=project_path)
 
     assert result.code == 3
     assert log_file.read_text() == "interrupted\n"
@@ -395,9 +313,8 @@ def _background_job_ignoring_interrupts(pid_file):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
-@pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_parallel_abort_stops_background_jobs_that_ignore_interrupts(
-    run_poe_subproc, temp_pyproject, tmp_path, delay_factor
+    run_poe, temp_pyproject, tmp_path, fast_escalation
 ):
     pid_file = tmp_path / "background.pid"
     project_path = temp_pyproject(f"""
@@ -408,10 +325,10 @@ def test_parallel_abort_stops_background_jobs_that_ignore_interrupts(
         '''
 
         [tool.poe.tasks.aborted]
-        parallel = ["background", {{ cmd = "poe_test_fail {1000 * delay_factor} 3" }}]
+        parallel = ["background", {_fail_once_exists(pid_file)}]
         """)
 
-    result = run_poe_subproc("aborted", cwd=project_path, timeout=30)
+    result = run_poe("aborted", cwd=project_path)
 
     assert result.code == 3
     # It would otherwise keep running for 30s
@@ -466,6 +383,7 @@ def _start_task_and_wait_for_pid_file(run_poe_subproc_handle, project_path, pid_
 @pytest.mark.parametrize(
     ("task_def", "sig"),
     [
+        ('ref = "hang"', signal.SIGINT),
         (
             'sequence = ["hang", { cmd = "poe_test_echo after" }]\nignore_fail = true',
             signal.SIGINT,
@@ -479,7 +397,10 @@ def _start_task_and_wait_for_pid_file(run_poe_subproc_handle, project_path, pid_
             "ignore_fail = true",
             signal.SIGINT,
         ),
-        ('parallel = ["hang", "hang"]', signal.SIGINT),
+        (
+            'parallel = ["hang", { cmd = "poe_test_delayed_echo 60000 done" }]',
+            signal.SIGINT,
+        ),
         ('parallel = ["hang"]\nignore_fail = true', signal.SIGINT),
         ('ref = "hang"\nignore_fail = true', signal.SIGINT),
         ('cmd = "poe_test_echo after"\ndeps = ["hang"]', signal.SIGINT),
@@ -515,3 +436,41 @@ def test_interrupt_stops_the_task_and_exits_with_the_signal_status(
         line for line in result.capture_lines if line.startswith(("Warning:", "Error:"))
     ]
     assert _wait_for_pid_exit(int(pid_file.read_text()))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_sighup_is_passed_on_to_the_task(
+    run_poe_subproc_handle, temp_pyproject, tmp_path
+):
+    """
+    The task runs in its own process group, so it doesn't get the SIGHUP that poe gets
+    when its terminal closes unless poe passes it on, before shutting down
+    """
+    pid_file = tmp_path / "child.pid"
+    log_file = tmp_path / "signals.log"
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.task]
+        interpreter = "python"
+        shell = '''
+        import os, signal, sys, time
+        def on_hangup(signum, frame):
+            with open("{log_file}", "w") as log:
+                log.write("SIGHUP")
+            sys.exit(0)
+        signal.signal(signal.SIGHUP, on_hangup)
+        # Poe also interrupts the task, which mustn't cut on_hangup short
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        with open("{pid_file}", "w") as pid_file:
+            pid_file.write(str(os.getpid()))
+        time.sleep(60)
+        '''
+        """)
+    poe_handle = _start_task_and_wait_for_pid_file(
+        run_poe_subproc_handle, project_path, pid_file
+    )
+
+    poe_handle.process.send_signal(signal.SIGHUP)
+    result = poe_handle.result(timeout=10)
+
+    assert result.code == 128 + signal.SIGHUP
+    assert log_file.read_text() == "SIGHUP"

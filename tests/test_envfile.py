@@ -108,162 +108,44 @@ def test_trying_to_load_nonexistent_envfiles(run_poe, projects):
     assert result.stderr == ""
 
 
-# ---------------------------------------------------------------------------
-# Parameter expansion in envfile values
-# ---------------------------------------------------------------------------
-
-
-def test_envfile_basic_param_expansion(temp_pyproject, run_poe, tmp_path):
+def test_envfile_expansion_sees_previously_set_vars(temp_pyproject, run_poe, tmp_path):
     """
-    Basic ${VAR} expansion within an envfile: later vars reference earlier ones.
+    Values in an envfile can reference variables that are set before it is loaded: from
+    the host env, an earlier envfile, the project's env option, or a parent task. See
+    env/test_parse_env_file.py for how expansions are parsed.
     """
-    envfile = tmp_path / "test.env"
-    envfile.write_text("BASE=/opt\nFULL=${BASE}/app\n")
-    project_path = temp_pyproject(f"""
+    tmp_path.joinpath("first.env").write_text("FIRST=${HOST_VAR}-first\n")
+    tmp_path.joinpath("second.env").write_text(
+        "SECOND=${FIRST}-second\nALL=${SECOND}/${GLOBAL_VAR}/${PARENT_VAR:-none}\n"
+    )
+    project_path = temp_pyproject("""
         [tool.poe]
-        envfile = "{envfile.as_posix()}"
+        env = { GLOBAL_VAR = "global" }
 
         [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${{FULL}}"
+        cmd = "poe_test_echo ${ALL}"
+        envfile = ["first.env", "second.env"]
+
+        [tool.poe.tasks.parent]
+        sequence = ["show"]
+        env = { PARENT_VAR = "parent" }
         """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "/opt/app\n"
+    result = run_poe("show", cwd=project_path, env={"HOST_VAR": "host"})
+    assert result.code == 0, result.capture
+    assert result.stdout == "host-first-second/global/none\n"
+
+    result = run_poe("parent", cwd=project_path, env={"HOST_VAR": "host"})
+    assert result.code == 0, result.capture
+    assert result.stdout == "host-first-second/global/parent\n"
 
 
-def test_envfile_default_value_operator(temp_pyproject, run_poe, tmp_path):
-    """
-    ${VAR:-default} in an envfile should use default when VAR is unset.
-    """
-    envfile = tmp_path / "test.env"
-    envfile.write_text("GREETING=${NAME:-world}\n")
-    project_path = temp_pyproject(f"""
-        [tool.poe]
-        envfile = "{envfile.as_posix()}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${{GREETING}}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "world\n"
-
-
-def test_envfile_default_value_overridden(temp_pyproject, run_poe, tmp_path):
-    """
-    ${VAR:-default} in an envfile should use VAR when it was set earlier.
-    """
-    envfile = tmp_path / "test.env"
-    envfile.write_text("NAME=alice\nGREETING=${NAME:-world}\n")
-    project_path = temp_pyproject(f"""
-        [tool.poe]
-        envfile = "{envfile.as_posix()}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${{GREETING}}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "alice\n"
-
-
-def test_envfile_alternate_value_operator(temp_pyproject, run_poe, tmp_path):
-    """
-    ${VAR:+alternate} in an envfile should use alternate when VAR is set.
-    """
-    envfile = tmp_path / "test.env"
-    envfile.write_text("DEBUG=1\nFLAG=${DEBUG:+--debug}\n")
-    project_path = temp_pyproject(f"""
-        [tool.poe]
-        envfile = "{envfile.as_posix()}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${{FLAG}}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "--debug\n"
-
-
-def test_envfile_alternate_value_unset(temp_pyproject, run_poe, tmp_path):
-    """
-    ${VAR:+alternate} in an envfile should be empty when VAR is unset.
-    """
-    envfile = tmp_path / "test.env"
-    envfile.write_text("FLAG=${DEBUG:+--debug}\n")
-    project_path = temp_pyproject(f"""
-        [tool.poe]
-        envfile = "{envfile.as_posix()}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo flag=${{FLAG}}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "flag=\n"
-
-
-def test_envfile_expansion_in_double_quotes(temp_pyproject, run_poe, tmp_path):
-    """
-    ${VAR} expansion inside double-quoted envfile values.
-    """
-    envfile = tmp_path / "test.env"
-    envfile.write_text('HOST=example.com\nURL="https://${HOST}/api"\n')
-    project_path = temp_pyproject(f"""
-        [tool.poe]
-        envfile = "{envfile.as_posix()}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${{URL}}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "https://example.com/api\n"
-
-
-def test_envfile_no_expansion_in_single_quotes(temp_pyproject, run_poe, tmp_path):
-    """
-    ${VAR} inside single-quoted envfile values should NOT be expanded.
-    """
-    envfile = tmp_path / "test.env"
-    envfile.write_text("HOST=example.com\nLITERAL='${HOST}'\n")
-    project_path = temp_pyproject(f"""
-        [tool.poe]
-        envfile = "{envfile.as_posix()}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${{LITERAL}}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "${HOST}\n"
-
-
-def test_envfile_nested_default_value(temp_pyproject, run_poe, tmp_path):
-    """
-    Nested :- operators in envfile: ${A:-${B:-fallback}}.
-    """
-    envfile = tmp_path / "test.env"
-    envfile.write_text("RESULT=${PRIMARY:-${SECONDARY:-fallback}}\n")
-    project_path = temp_pyproject(f"""
-        [tool.poe]
-        envfile = "{envfile.as_posix()}"
-
-        [tool.poe.tasks.show]
-        cmd = "poe_test_echo ${{RESULT}}"
-        """)
-    result = run_poe("show", cwd=project_path)
-    assert result.code == 0
-    assert result.stdout == "fallback\n"
-
-
-def test_envfile_with_utf8_bom(temp_pyproject, run_poe, tmp_path):
+def test_envfile_with_utf8_bom_and_crlf(temp_pyproject, run_poe, tmp_path):
     """
     A UTF-8 byte order mark at the start of an envfile (as written by some Windows
-    editors) is ignored.
+    editors) is ignored, and CRLF line endings aren't included in values.
     """
     envfile = tmp_path / "bom.env"
-    envfile.write_bytes(b"\xef\xbb\xbfFIRST=one\nSECOND=two\n")
+    envfile.write_bytes(b"\xef\xbb\xbfFIRST=one\r\nSECOND=two\r\n")
     project_path = temp_pyproject(
         f"""
         [tool.poe]

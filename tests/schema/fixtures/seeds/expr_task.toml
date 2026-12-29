@@ -1,0 +1,5 @@
+[tool.poe.tasks.shout]
+expr = "name.upper()"
+assert = true
+imports = ["sys"]
+args.name = { default = "you" }

@@ -138,7 +138,7 @@ async def test_read_output_reads_until_the_output_closes():
 async def test_read_output_reads_everything_written_before_exit_for_a_slow_consumer(
     monkeypatch,
 ):
-    monkeypatch.setattr(executor_base, "OUTPUT_DEADLINE_S", 0.2)
+    monkeypatch.setattr(executor_base, "OUTPUT_DEADLINE_S", 0.1)
     process = await _start_process(
         sys.executable, "-c", "import sys; sys.stdout.write('x' * 300_000)"
     )
@@ -146,7 +146,7 @@ async def test_read_output_reads_everything_written_before_exit_for_a_slow_consu
     async for chunk in process.read_output(16 * 1024):
         received.append(chunk)
         # Takes far longer to consume the output than the deadline allows
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.02)
     assert b"".join(received) == b"x" * 300_000
 
 
@@ -175,10 +175,12 @@ async def test_read_output_stops_at_the_deadline_while_held_output_continues(
     monkeypatch, output_holder_pid_file
 ):
     monkeypatch.setattr(executor_base, "OUTPUT_IDLE_TIMEOUT_S", 60)
-    monkeypatch.setattr(executor_base, "OUTPUT_DEADLINE_S", 1)
+    monkeypatch.setattr(executor_base, "OUTPUT_DEADLINE_S", 0.3)
     process = await _start_process(
-        *_hold_output_cmd(output_holder_pid_file, 30_000, tick_ms=100)
+        *_hold_output_cmd(output_holder_pid_file, 30_000, tick_ms=20)
     )
-    lines = await asyncio.wait_for(_read_output(process), 15)
-    assert b"started" in lines
-    assert b"tick" in lines
+    # If output is unbuffered then print writes line endings separately, so lines from
+    # the two processes can get mixed up
+    output = b"".join(await asyncio.wait_for(_read_output(process), 15))
+    assert b"started" in output
+    assert b"tick" in output

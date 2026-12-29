@@ -1,0 +1,4 @@
+# expected_error: Control task must have a type that is one of
+[tool.poe.tasks.bad]
+control = { shell = "echo one" }
+switch = [{ case = "one", cmd = "echo matched" }]

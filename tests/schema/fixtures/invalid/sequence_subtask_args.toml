@@ -1,0 +1,3 @@
+# expected_error: Unsupported option 'args' for task declared inside sequence
+[tool.poe.tasks.bad]
+sequence = [{ cmd = "echo hi", args = ["x"] }]

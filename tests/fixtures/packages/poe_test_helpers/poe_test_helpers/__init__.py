@@ -1,8 +1,11 @@
+"""
+Some of these commands run hundreds of times per test run, so imports that are slow and
+not used by all of them are deferred.
+"""
+
 import os
-import subprocess
 import sys
 import time
-from pathlib import Path
 
 
 def echo():
@@ -105,6 +108,9 @@ def hold_output():
     The detached process holds stdout open for hold_ms, printing a line every tick_ms
     if given. Its pid is in pid_file for as long as it runs.
     """
+    import subprocess
+    from pathlib import Path
+
     pid_file, hold_ms = sys.argv[1], sys.argv[2]
     tick_ms = sys.argv[3] if len(sys.argv) > 3 else "0"
     detach: dict = (

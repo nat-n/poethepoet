@@ -5,10 +5,6 @@ import pytest
 
 from poethepoet import __version__
 
-# Setting POETRY_VIRTUALENVS_CREATE stops poetry from creating the virtualenv and
-# spamming about it in stderr
-poetry_vars = {"POETRY_VIRTUALENVS_CREATE": "false"}
-
 
 def test_call_no_args(run_poe):
     result = run_poe()
@@ -37,8 +33,8 @@ def test_call_with_directory(run_poe, projects):
     ), "echo task should be in help"
 
 
-def test_call_with_directory_set_via_env(run_poe_subproc, projects):
-    result = run_poe_subproc(env={"POE_PROJECT_DIR": str(projects["example"])}, cwd=".")
+def test_call_with_directory_set_via_env(run_poe, projects):
+    result = run_poe(env={"POE_PROJECT_DIR": str(projects["example"])}, cwd=".")
     assert result.code == 1, "Expected non-zero result"
     assert result.capture.startswith(f"Poe the Poet (version {__version__})"), (
         "Output should start with poe header line"
@@ -137,12 +133,12 @@ def test_pass_dry_run_and_verbosity_to_script(run_poe):
 
 
 def test_poe_env_vars_are_set(run_poe_subproc):
-    result = run_poe_subproc("show_env", env=poetry_vars)
+    result = run_poe_subproc("show_env")
     assert result.capture == "Poe => poe_test_env\n"
     for env_var in (
         "POE_VERBOSITY=0",
         "POE_CONF_DIR=",
-        "POE_ACTIVE=poetry",
+        "POE_ACTIVE=simple",
         "POE_CWD=",
         "POE_ROOT=",
         "POE_PWD=",

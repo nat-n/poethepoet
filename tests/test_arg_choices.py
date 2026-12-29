@@ -96,6 +96,31 @@ def test_choices_rejects_invalid_value(generate_choices_pyproject, run_poe):
     assert result.stderr == ""
 
 
+@pytest.mark.parametrize(
+    ("arg_type", "choices", "valid_value", "invalid_value"),
+    [("integer", "[1, 2]", "2", "3"), ("float", "[0.5, 1.0]", "1", "2")],
+)
+def test_typed_choices(
+    temp_pyproject, run_poe, arg_type, choices, valid_value, invalid_value
+):
+    """
+    Values are compared with the choices once converted to the type of the arg
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.check]
+        expr = "level"
+        args = [{{ name = "level", type = "{arg_type}", choices = {choices} }}]
+        """)
+    result = run_poe("check", "--level", valid_value, cwd=project_path)
+    assert result.code == 0, result.capture
+    assert float(result.stdout) == float(valid_value)
+
+    result = run_poe("check", "--level", invalid_value, cwd=project_path)
+    assert result.code == 1
+    assert "argument --level: invalid choice: " in result.capture
+    assert result.stdout == ""
+
+
 def test_choices_allow_whitespace_values(generate_choice_task_pyproject, run_poe):
     project_path = generate_choice_task_pyproject("""
             [tool.poe.tasks.check]
@@ -155,6 +180,12 @@ def test_choices_templated_default_skips_membership_check(
     assert result.stdout == ""
     assert result.stderr == ""
 
+    # Unlike help output, running the task requires the config to be valid
+    result = run_poe("check", cwd=project_path, env={"CHOICE": "all"})
+    assert result.code == 0, result.capture
+    assert result.stdout == "all\n"
+    assert result.stderr == ""
+
 
 @pytest.mark.parametrize(
     ("arg_block", "expected_error"),
@@ -162,6 +193,10 @@ def test_choices_templated_default_skips_membership_check(
         (
             'name = "count", positional = true, type = "integer", choices = ["1", "2"]',
             "invalid choice value '1'",
+        ),
+        (
+            'name = "count", type = "integer", choices = [true]',
+            "invalid choice value True",
         ),
         (
             'name = "flag", type = "boolean", choices = [true, false]',
@@ -182,6 +217,7 @@ def test_choices_templated_default_skips_membership_check(
     ],
     ids=(
         "typed_mismatch",
+        "bool_integer_choice",
         "boolean_choices",
         "choices_not_list",
         "default_not_in_choices",
@@ -196,25 +232,5 @@ def test_invalid_choices_config(
     assert result.code == 1
     assert "Invalid argument" in result.capture
     assert expected_error in result.capture
-    assert result.stdout == ""
-    assert result.stderr == ""
-
-
-def test_integer_choices_accept_bool_values(generate_choice_task_pyproject, run_poe):
-    project_path = generate_choice_task_pyproject("""
-            [tool.poe.tasks.check]
-            cmd = "poe_test_echo ${count}"
-
-            [[tool.poe.tasks.check.args]]
-            name = "count"
-            positional = true
-            type = "integer"
-            choices = [true]
-        """)
-    result = run_poe("check", "1", cwd=project_path)
-    assert result.code == 1
-    assert "Invalid argument 'count' declared" in result.capture
-    assert "invalid choice value True" in result.capture
-    assert "type the configured 'integer'" in result.capture
     assert result.stdout == ""
     assert result.stderr == ""
