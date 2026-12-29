@@ -679,9 +679,9 @@ def test_switch_task_args_and_dependencies_reach_control_task(
         ("{ a = 1 }", "{'a': 1}"),
         ("[[1, 2]]", "[[1, 2]]"),
         ("[{ a = 1 }]", "[{'a': 1}]"),
-        ("1979-05-27", "datetime.date(1979, 5, 27)"),
+        ("[[1979-05-27]]", "[[datetime.date(1979, 5, 27)]]"),
     ],
-    ids=["empty", "table", "nested", "table-item", "date"],
+    ids=["empty", "table", "nested", "table-item", "nested-date"],
 )
 def test_switch_rejects_invalid_case_value(
     temp_pyproject, run_poe, case_toml, case_repr
@@ -706,12 +706,21 @@ def test_switch_rejects_invalid_case_value(
 
 @pytest.mark.parametrize(
     ("control", "case_toml"),
-    [("1.5", "1.5"), ("1.5", "[1, 1.5]"), ("True", "true"), ("2", "[1, 2]")],
-    ids=["float", "float-in-array", "bool", "int-in-array"],
+    [
+        ("1.5", "1.5"),
+        ("1.5", "[1, 1.5]"),
+        ("True", "true"),
+        ("2", "[1, 2]"),
+        ("'1979-05-27'", "1979-05-27"),
+        ("'07:32:00'", "[07:32:00]"),
+        ("'1979-05-27 07:32:00'", "1979-05-27T07:32:00"),
+    ],
+    ids=["float", "float-in-array", "bool", "int-in-array", "date", "time", "datetime"],
 )
 def test_switch_scalar_case_values(temp_pyproject, run_poe, control, case_toml):
     """
-    String, number and boolean cases match the control task's output as strings
+    String, number, boolean and TOML date or time cases match the control task's
+    output as strings
     """
     project_path = temp_pyproject(f"""
         [tool.poe.tasks.sw]

@@ -378,7 +378,8 @@ def task_def_with_case_schema(ctx: SchemaContext) -> dict:
     The case key accepts a single scalar value or a list of scalars.
     The runtime converts each case value to a string (str(case)), so strings,
     numbers and booleans are all valid case values, and an array of them must
-    not be empty (see SwitchTask.TaskSpec in task/switch.py).
+    not be empty (see SwitchTask.TaskSpec in task/switch.py). The runtime also
+    accepts TOML dates and times, for compatibility, but the schema doesn't.
 
     Precondition: task_def_schema(ctx) must have been called first so
     the per-task `<key>_task` variants are in ctx.definitions.
