@@ -1,4 +1,3 @@
-import os
 import re
 
 import pytest
@@ -13,11 +12,6 @@ def test_poetry_help(run_poetry, projects):
     assert re.search(r"\n  poe echo\s+It's like echo\n", result.stdout)
 
 
-# TODO: re-enable this test
-@pytest.mark.skipif(
-    os.environ.get("GITHUB_ACTIONS", "false") == "true",
-    reason="Skipping test the doesn't seem to work in GitHub Actions lately",
-)
 def test_task_with_cli_dependency(run_poetry, projects, is_windows):
     result = run_poetry(
         ["poe", "cow-greet", "yo yo yo"],
@@ -27,19 +21,14 @@ def test_task_with_cli_dependency(run_poetry, projects, is_windows):
         assert result.stdout.startswith("Poe => cowpy 'yo yo yo'")
         assert "< yo yo yo >" in result.stdout
     else:
-        # On POSIX cowpy expects notices its being called as a subprocess and tries
-        # unproductively to take input from stdin
+        # On POSIX cowpy notices that stdin isn't a terminal, and reads its message from
+        # there instead of the args
         assert result.stdout.startswith("Poe => cowpy 'yo yo yo'")
         assert (
             "< Cowacter, eyes:default, tongue:False, thoughts:False >" in result.stdout
         )
 
 
-# TODO: re-enable this test
-@pytest.mark.skipif(
-    os.environ.get("GITHUB_ACTIONS", "false") == "true",
-    reason="Skipping test the doesn't seem to work in GitHub Actions lately",
-)
 def test_task_with_lib_dependency(run_poetry, projects):
     result = run_poetry(["poe", "cow-cheese"], cwd=projects["poetry_plugin"])
     assert result.stdout == (
@@ -124,11 +113,6 @@ def test_running_poetry_command_with_hooks_with_directory(run_poetry, projects):
     assert "THAT WAS YOUR ENV!" in result.stdout
 
 
-# TODO: re-enable this test
-@pytest.mark.skipif(
-    os.environ.get("GITHUB_ACTIONS", "false") == "true",
-    reason="Skipping test the doesn't seem to work in GitHub Actions lately",
-)
 def test_task_with_cli_dependency_with_directory(run_poetry, projects, is_windows):
     result = run_poetry(
         [
@@ -143,8 +127,8 @@ def test_task_with_cli_dependency_with_directory(run_poetry, projects, is_window
         assert result.stdout.startswith("Poe => cowpy 'yo yo yo'")
         assert "< yo yo yo >" in result.stdout
     else:
-        # On POSIX cowpy expects notices its being called as a subprocess and tries
-        # unproductively to take input from stdin
+        # On POSIX cowpy notices that stdin isn't a terminal, and reads its message from
+        # there instead of the args
         assert result.stdout.startswith("Poe => cowpy 'yo yo yo'")
         assert (
             "< Cowacter, eyes:default, tongue:False, thoughts:False >" in result.stdout

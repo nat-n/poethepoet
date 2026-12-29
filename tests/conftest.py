@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from contextlib import contextmanager, suppress
 from io import StringIO
 from pathlib import Path
-from subprocess import PIPE, Popen, TimeoutExpired
+from subprocess import DEVNULL, PIPE, Popen, TimeoutExpired
 from typing import Any, NamedTuple, cast
 
 import pytest
@@ -405,6 +405,7 @@ def run_poetry(request, use_virtualenv, poe_project_path, tmp_path_factory):
         poetry_proc = Popen(
             cmd,
             env=venv.get_env_vars({**os.environ, **(env or {})}),
+            stdin=DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             cwd=cwd,
