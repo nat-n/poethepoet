@@ -54,6 +54,16 @@ Task and group executors are checked whichever task runs
 
 An invalid ``executor`` option on a task or group, such as an unknown type, an option that the executor type doesn't take, or any option alongside :toml:`type = "auto"`, is now reported whichever task you run, as it already was for the project's executor. Previously it was only reported when a task that used it ran. An ``executor`` without a ``type`` extends whichever type the task runs with, so it's only reported if no executor type takes its options.
 
+Tasks that run within themselves fail by default
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A task that runs within itself, directly or via other tasks (for example a sequence item or switch case that refs it), now fails with an error. Previously recursion that ended worked, and recursion that didn't end hung. To allow it, set the :doc:`max_recursion<../global_options>` global option to how many times a task may run within itself, for example :toml:`max_recursion = 10`.
+
+Stricter option types
+~~~~~~~~~~~~~~~~~~~~~
+
+Options that take a number no longer accept a boolean, and options with a fixed set of values match by type. So for example :toml:`verbosity = true`, :toml:`verbosity = 1.0`, :toml:`ignore_fail = 1` on a sequence task, and :toml:`ignore_fail = [true]` are now config errors, where previously they were read as ``1``, ``1``, ``true`` and ``[1]``. Write the intended value instead, for example :toml:`verbosity = 1` or :toml:`ignore_fail = true`.
+
 
 0.49.0
 ------
