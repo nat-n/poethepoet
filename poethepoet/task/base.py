@@ -28,27 +28,10 @@ if TYPE_CHECKING:
 _TASK_NAME_PATTERN = re.compile(r"^[^\W\d][\w:+-]*$")
 
 
-def parse_task_reference_name(invocation: object) -> str | None:
-    """
-    Get the name of the task referenced by a task invocation, as used by the ref task
-    type and the deps, uses and uses_env options, or None if the invocation isn't a
-    string, can't be tokenized, or is empty.
-    """
-    import shlex
-
-    if not isinstance(invocation, str):
-        return None
-    try:
-        tokens = shlex.split(invocation)
-    except ValueError:
-        return None
-    return tokens[0] if tokens else None
-
-
 def split_task_invocation(invocation: str, task_name: str) -> tuple[str, ...]:
     """
-    Split an expanded task invocation, as used by the ref task type and the deps,
-    uses and uses_env options of the named task, into CLI tokens.
+    Split an expanded task invocation of the given task, i.e. its ref content or an
+    item of its deps, uses or uses_env options, into CLI tokens.
     """
     import shlex
 

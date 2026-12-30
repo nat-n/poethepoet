@@ -443,6 +443,7 @@ def test_quoted_task_name_in_deps_is_accepted(temp_pyproject, run_poe):
 
         [tool.poe.tasks.main]
         cmd = "poe_test_echo main"
+        # A quoted name, and one after a tab, which is ignored
         deps = ["'ok'", "\\tok"]
         """)
     result = run_poe("main", cwd=project_path)

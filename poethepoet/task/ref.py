@@ -4,12 +4,7 @@ import shlex
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import ConfigValidationError, ExecutionError
-from .base import (
-    PoeTask,
-    TaskContext,
-    parse_task_reference_name,
-    split_task_invocation,
-)
+from .base import PoeTask, TaskContext, split_task_invocation
 
 if TYPE_CHECKING:
     from ..config import PoeConfig
@@ -48,8 +43,7 @@ class RefTask(PoeTask):
         Override: ref tasks cannot declare an executor (see
         ``TaskOptions.validate``). Drop it from the inherited properties so
         the existing ``additionalProperties: false`` rejects the key at
-        schema-validation time. The content must name a task, so it can't be
-        blank.
+        schema-validation time.
         """
         fragment = super().__schema_fragment__(ctx)
         fragment["properties"].pop("executor", None)
@@ -66,15 +60,7 @@ class RefTask(PoeTask):
             Perform validations on this TaskSpec that apply to a specific task type
             """
 
-            try:
-                tokens = shlex.split(self.content)
-            except ValueError as error:
-                raise ConfigValidationError(
-                    f"Invalid ref content {self.content!r}: {error}"
-                ) from None
-            if not tokens:
-                raise ConfigValidationError("Ref task content must name a task to run")
-            task_name_ref = tokens[0]
+            task_name_ref = self._get_target_name()
 
             if task_name_ref not in task_specs:
                 raise ConfigValidationError(
@@ -97,6 +83,24 @@ class RefTask(PoeTask):
                     f"{task_name_ref!r}"
                 )
 
+        def _get_target_name(self) -> str:
+            """
+            Get the name of the task this ref task references, or raise a
+            ConfigValidationError if its content doesn't name one.
+            """
+            if not isinstance(self.content, str):
+                # Reported by base validations
+                raise ConfigValidationError("Ref task content must be a string")
+            try:
+                tokens = shlex.split(self.content)
+            except ValueError as error:
+                raise ConfigValidationError(
+                    f"Invalid ref content {self.content!r}: {error}"
+                ) from None
+            if not tokens:
+                raise ConfigValidationError("Ref task content must name a task to run")
+            return tokens[0]
+
         def accepts_option(
             self,
             option_name: str,
@@ -114,10 +118,13 @@ class RefTask(PoeTask):
                     return True
                 _seen.add(id(self))
 
-                if (
-                    target_name := parse_task_reference_name(self.content)
-                ) is None or target_name not in task_specs:
-                    # Invalid or unknown target; let _task_validations report it
+                try:
+                    target_name = self._get_target_name()
+                except ConfigValidationError:
+                    # Invalid target; let _task_validations report it
+                    return True
+                if target_name not in task_specs:
+                    # Unknown target; let _task_validations report it
                     return True
                 return task_specs.get(target_name).accepts_option(
                     option_name, task_specs, _seen
@@ -191,7 +198,8 @@ class RefTask(PoeTask):
         """
         The referenced task's output is saved under its own invocation, so save it
         for this ref task too, e.g. for a task that uses this one. If the referenced
-        task failed and that was ignored, its output is empty.
+        task saved no output, e.g. because it failed to start and that was ignored,
+        save empty output.
         """
         if self.capture_stdout is not True or context.dry:
             return

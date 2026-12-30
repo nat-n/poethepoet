@@ -485,8 +485,20 @@ def test_unbalanced_quotes_in_expanded_invocation_is_reported(
         ("with_deps", "dep\ngot hi\n"),
         ("sw", "got hi\n"),
         ("ignored", "got\n"),
+        ("ignored_missing", "got\n"),
+        ("greet_ref --who you", "got hi you\n"),
+        ("sw_outer", "got hi\n"),
     ],
-    ids=["ref", "ref_chain", "ref_to_task_with_deps", "switch_ref_case", "ignore_fail"],
+    ids=[
+        "ref",
+        "ref_chain",
+        "ref_to_task_with_deps",
+        "switch_ref_case",
+        "ignore_fail",
+        "ignored_with_no_output",
+        "ref_with_args",
+        "nested_switch_ref_cases",
+    ],
 )
 def test_output_of_ref_can_be_used(temp_pyproject, run_poe, used_task, expected_stdout):
     """
@@ -524,6 +536,25 @@ def test_output_of_ref_can_be_used(temp_pyproject, run_poe, used_task, expected_
         [tool.poe.tasks.fail]
         cmd = "poe_test_fail 1"
 
+        [tool.poe.tasks.ignored_missing]
+        ref = "missing"
+        ignore_fail = true
+
+        [tool.poe.tasks.missing]
+        cmd = "no_such_executable_for_poe_tests"
+
+        [tool.poe.tasks.greet]
+        cmd = "poe_test_echo hi ${{who}}"
+        args = ["who"]
+
+        [tool.poe.tasks.greet_ref]
+        ref = "greet --who ${{who}}"
+        args = ["who"]
+
+        [tool.poe.tasks.sw_outer]
+        control.expr = "'x'"
+        switch = [{{ case = "x", ref = "sw" }}]
+
         [tool.poe.tasks.consumer]
         cmd = "poe_test_echo got ${{V}}"
         uses = {{ V = "{used_task}" }}
@@ -531,3 +562,20 @@ def test_output_of_ref_can_be_used(temp_pyproject, run_poe, used_task, expected_
     result = run_poe("consumer", cwd=project_path)
     assert result.code == 0, result.capture
     assert result.stdout == expected_stdout
+
+
+def test_env_output_of_ref_can_be_used(temp_pyproject, run_poe):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.producer]
+        cmd = "poe_test_echo FOO=bar"
+
+        [tool.poe.tasks.env_ref]
+        ref = "producer"
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo got ${FOO}"
+        uses_env = "env_ref"
+        """)
+    result = run_poe("consumer", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "got bar\n"

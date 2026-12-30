@@ -260,7 +260,8 @@ def test_recursion_that_ends_runs_within_max_recursion(
         "def decrement():\n"
         "    Path('counter').write_text(str(int(Path('counter').read_text()) - 1))\n"
     )
-    result = run_poe_subproc("countdown", cwd=str(project_path), timeout=15)
+    # Several script task subprocesses, so allow for slow process start up on CI
+    result = run_poe_subproc("countdown", cwd=str(project_path))
     assert result.code == expected_code, result.capture
     if expected_code:
         assert (

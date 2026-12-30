@@ -581,6 +581,16 @@ class NumericPoeOptions(PoeOptions):
         {"codes": [True]},
         {"flag_or_codes": [False]},
     ],
+    ids=[
+        "int_bool",
+        "float_bool",
+        "literal_int_bool",
+        "literal_int_float",
+        "literal_bool_int_1",
+        "literal_bool_int_0",
+        "int_list_bool",
+        "bool_or_int_list_bool",
+    ],
 )
 def test_bool_and_float_rejected_where_int_expected(config) -> None:
     with pytest.raises(ConfigValidationError):
@@ -598,6 +608,16 @@ def test_bool_and_float_rejected_where_int_expected(config) -> None:
         {"codes": [1, 2]},
         {"flag_or_codes": True},
         {"flag_or_codes": [1]},
+    ],
+    ids=[
+        "int",
+        "float",
+        "literal_int",
+        "literal_bool",
+        "literal_str",
+        "int_list",
+        "bool_or_int_list_bool",
+        "bool_or_int_list_list",
     ],
 )
 def test_numeric_options_accept_values_of_matching_type(config) -> None:
