@@ -1,0 +1,4 @@
+# expected_error: Option 'uses_env' must have a value of type
+[tool.poe.tasks.a]
+cmd = "echo a"
+uses_env = ""

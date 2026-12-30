@@ -1,0 +1,4 @@
+# expected_error: Option 'choices' must have a value of type
+[tool.poe.tasks.a]
+cmd = "echo ${n}"
+args = [{ name = "n", type = "integer", choices = [true] }]

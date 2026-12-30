@@ -23,6 +23,23 @@ def test_call_echo_task(run_poe_subproc, projects, esc_prefix, is_windows):
     assert result.stderr == ""
 
 
+def test_missing_executable_is_reported(run_poe, temp_pyproject):
+    """
+    A missing executable gives a friendly error on every platform, rather than a
+    FileNotFoundError traceback
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks]
+        missing = "no_such_binary_for_poe_tests a"
+        """)
+    result = run_poe("missing", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: executable 'no_such_binary_for_poe_tests' could not be found\n"
+    ) in result.capture
+    assert result.stdout == ""
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="use_exec is ignored on windows")
 def test_use_exec_with_missing_executable(run_poe_subproc):
     """

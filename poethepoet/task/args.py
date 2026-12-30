@@ -339,7 +339,7 @@ class ArgSpec(PoeOptions):
         if self.choices is not None:
             arg_type = arg_types.get(self.type, str)
             for choice in self.choices:
-                if not isinstance(choice, arg_type) or isinstance(choice, bool):
+                if not isinstance(choice, arg_type):
                     raise ConfigValidationError(
                         f"Argument {self.name!r} has invalid choice value {choice!r} "
                         f"that does not match type the configured {self.type!r}. "

@@ -402,3 +402,180 @@ def test_ref_rejects_executor(temp_pyproject, run_poe, executor):
         "     | Option 'executor' cannot be set on a ref task\n"
     ) in result.capture
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("ref_content", "expected_error"),
+    [
+        ('""', "Ref task content must name a task to run"),
+        ('"   "', "Ref task content must name a task to run"),
+        (
+            '"ok \'unterminated"',
+            'Invalid ref content "ok \'unterminated": No closing quotation',
+        ),
+    ],
+    ids=["empty", "whitespace", "unbalanced_quotes"],
+)
+def test_ref_rejects_invalid_content(
+    temp_pyproject, run_poe, ref_content, expected_error
+):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.ok]
+        cmd = "poe_test_echo OK"
+
+        [tool.poe.tasks.r]
+        ref = {ref_content}
+        """)
+    result = run_poe("ok", cwd=project_path)
+    assert result.code == 1
+    assert "Error: Invalid task 'r'" in result.capture
+    assert expected_error in result.capture
+
+
+@pytest.mark.parametrize(
+    "task", ["via_ref", "via_deps", "via_uses", "via_uses_env", "via_sequence"]
+)
+def test_unbalanced_quotes_in_expanded_invocation_is_reported(
+    temp_pyproject, run_poe, task
+):
+    """
+    An arg value that makes a task invocation unparseable is reported as an error,
+    rather than raising an unhandled exception
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.show]
+        cmd = "poe_test_echo shown"
+        args = [{ name = "value", positional = true }]
+
+        [tool.poe.tasks.via_ref]
+        ref = "show ${x}"
+        args = ["x"]
+
+        [tool.poe.tasks.via_deps]
+        cmd = "poe_test_echo main"
+        deps = ["show ${x}"]
+        args = ["x"]
+
+        [tool.poe.tasks.via_uses]
+        cmd = "poe_test_echo main"
+        uses = { V = "show ${x}" }
+        args = ["x"]
+
+        [tool.poe.tasks.via_uses_env]
+        cmd = "poe_test_echo main"
+        uses_env = "show ${x}"
+        args = ["x"]
+
+        [tool.poe.tasks.via_sequence]
+        sequence = ["show ${x}"]
+        args = ["x"]
+        """)
+    result = run_poe(task, "--x", "it's", cwd=project_path)
+    assert result.code == 1
+    assert "Invalid task invocation" in result.capture
+    assert "No closing quotation" in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("used_task", "expected_stdout"),
+    [
+        ("r", "got hi\n"),
+        ("chain", "got hi\n"),
+        ("with_deps", "dep\ngot hi\n"),
+        ("sw", "got hi\n"),
+        ("ignored", "got\n"),
+        ("ignored_missing", "got\n"),
+        ("greet_ref --who you", "got hi you\n"),
+        ("sw_outer", "got hi\n"),
+    ],
+    ids=[
+        "ref",
+        "ref_chain",
+        "ref_to_task_with_deps",
+        "switch_ref_case",
+        "ignore_fail",
+        "ignored_with_no_output",
+        "ref_with_args",
+        "nested_switch_ref_cases",
+    ],
+)
+def test_output_of_ref_can_be_used(temp_pyproject, run_poe, used_task, expected_stdout):
+    """
+    A ref's output is that of the task it references, so another task can use it,
+    including via a switch case that is a ref
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.hi]
+        cmd = "poe_test_echo hi"
+
+        [tool.poe.tasks.r]
+        ref = "hi"
+
+        [tool.poe.tasks.chain]
+        ref = "r"
+
+        [tool.poe.tasks.hi_with_deps]
+        cmd = "poe_test_echo hi"
+        deps = ["dep"]
+
+        [tool.poe.tasks.dep]
+        cmd = "poe_test_echo dep"
+
+        [tool.poe.tasks.with_deps]
+        ref = "hi_with_deps"
+
+        [tool.poe.tasks.sw]
+        control.expr = "'x'"
+        switch = [{{ case = "x", ref = "hi" }}]
+
+        [tool.poe.tasks.ignored]
+        ref = "fail"
+        ignore_fail = true
+
+        [tool.poe.tasks.fail]
+        cmd = "poe_test_fail 1"
+
+        [tool.poe.tasks.ignored_missing]
+        ref = "missing"
+        ignore_fail = true
+
+        [tool.poe.tasks.missing]
+        cmd = "no_such_executable_for_poe_tests"
+
+        [tool.poe.tasks.greet]
+        cmd = "poe_test_echo hi ${{who}}"
+        args = ["who"]
+
+        [tool.poe.tasks.greet_ref]
+        ref = "greet --who ${{who}}"
+        args = ["who"]
+
+        [tool.poe.tasks.sw_outer]
+        control.expr = "'x'"
+        switch = [{{ case = "x", ref = "sw" }}]
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo got ${{V}}"
+        uses = {{ V = "{used_task}" }}
+        """)
+    result = run_poe("consumer", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == expected_stdout
+
+
+def test_env_output_of_ref_can_be_used(temp_pyproject, run_poe):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.producer]
+        cmd = "poe_test_echo FOO=bar"
+
+        [tool.poe.tasks.env_ref]
+        ref = "producer"
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo got ${FOO}"
+        uses_env = "env_ref"
+        """)
+    result = run_poe("consumer", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "got bar\n"

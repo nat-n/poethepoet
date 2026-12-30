@@ -481,8 +481,26 @@ def test_uses_env_via_switch_with_sequence_case_rejected(temp_pyproject, run_poe
             """,
             "a -> a",
         ),
+        (
+            """
+            [tool.poe.tasks.a]
+            cmd = "poe_test_echo a"
+            uses_env = "b"
+
+            [tool.poe.tasks.b]
+            cmd = "poe_test_echo b"
+            uses_env = "a"
+            """,
+            "a -> b -> a",
+        ),
     ],
-    ids=["two_tasks", "self_dependency", "via_uses_and_args", "changing_args"],
+    ids=[
+        "two_tasks",
+        "self_dependency",
+        "via_uses_and_args",
+        "changing_args",
+        "via_uses_env",
+    ],
 )
 def test_cyclic_deps_are_rejected(
     temp_pyproject, run_poe, tasks_config, expected_cycle

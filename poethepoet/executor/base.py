@@ -400,7 +400,10 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
 
             return await self._exec_via_subproc(cmd, input=input, env=env, shell=shell)
         except FileNotFoundError as error:
-            if error.filename == cmd[0]:
+            # On Windows the error from CreateProcess has no filename
+            if error.filename == cmd[0] or (
+                self._is_windows and error.filename is None
+            ):
                 await self._handle_file_not_found(cmd, error)
                 # unreachable due to raise in _handle_file_not_found
             if error.filename == self.working_dir:
