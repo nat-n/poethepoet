@@ -1,0 +1,10 @@
+# expected_error: Control task includes incompatible option 'deps'
+[tool.poe.tasks.dep]
+cmd = "echo dep"
+
+[tool.poe.tasks.bad]
+switch = [{ case = "one", cmd = "echo matched" }]
+
+[tool.poe.tasks.bad.control]
+cmd = "echo one"
+deps = ["dep"]

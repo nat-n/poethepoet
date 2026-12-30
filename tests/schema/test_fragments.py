@@ -111,6 +111,74 @@ def test_task_def_with_case_schema_has_case_key_in_each_variant(
         )
 
 
+@pytest.mark.parametrize(
+    "case",
+    [1.5, [1, 1.5], True, ["a", 2, False]],
+    ids=["float", "float-in-array", "bool", "mixed-array"],
+)
+def test_switch_case_schema_accepts_scalar_values(case: object) -> None:
+    """
+    The schema accepts any string, number or boolean case, floats included
+    """
+    from jsonschema import Draft7Validator
+
+    from poethepoet.schema.generator import build_schema
+
+    validator = Draft7Validator(build_schema())
+    config = {
+        "tasks": {
+            "sw": {"control": "echo 1", "switch": [{"case": case, "cmd": "echo hi"}]}
+        }
+    }
+    assert not list(validator.iter_errors(config))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [[], [[1, 2]], {"a": 1}],
+    ids=["empty-array", "nested-array", "table"],
+)
+def test_switch_case_schema_rejects_non_scalar_values(case: object) -> None:
+    """
+    The schema only documents scalar cases, though the runtime still matches nested
+    arrays and tables via str()
+    """
+    from jsonschema import Draft7Validator
+
+    from poethepoet.schema.generator import build_schema
+
+    validator = Draft7Validator(build_schema())
+    config = {
+        "tasks": {
+            "sw": {"control": "echo 1", "switch": [{"case": case, "cmd": "echo hi"}]}
+        }
+    }
+    assert list(validator.iter_errors(config))
+
+
+@pytest.mark.parametrize(
+    "control",
+    [
+        "echo 1",
+        {"cmd": "echo 1", "env": {"A": "1"}, "verbosity": 1, "help": "x"},
+        {"expr": "1", "cwd": "."},
+    ],
+    ids=["string", "cmd-with-options", "expr-with-cwd"],
+)
+def test_switch_control_schema_accepts_allowed_options(control: object) -> None:
+    """
+    The control task can still declare options other than args, deps, uses, uses_env
+    and capture_stdout
+    """
+    from jsonschema import Draft7Validator
+
+    from poethepoet.schema.generator import build_schema
+
+    validator = Draft7Validator(build_schema())
+    config = {"tasks": {"sw": {"control": control, "switch": [{"cmd": "echo hi"}]}}}
+    assert not list(validator.iter_errors(config))
+
+
 def test_task_def_schema_registers_itself(ctx: SchemaContext) -> None:
     schema = task_def_schema(ctx)
     assert ctx.definitions["task_def"] == schema

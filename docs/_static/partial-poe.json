@@ -319,7 +319,7 @@
             {
               "anyOf": [
                 { "type": "string" },
-                { "type": "integer" },
+                { "type": "number" },
                 { "type": "boolean" }
               ]
             },
@@ -327,10 +327,11 @@
               "items": {
                 "anyOf": [
                   { "type": "string" },
-                  { "type": "integer" },
+                  { "type": "number" },
                   { "type": "boolean" }
                 ]
               },
+              "minItems": 1,
               "type": "array"
             }
           ]
@@ -793,7 +794,7 @@
             {
               "anyOf": [
                 { "type": "string" },
-                { "type": "integer" },
+                { "type": "number" },
                 { "type": "boolean" }
               ]
             },
@@ -801,10 +802,11 @@
               "items": {
                 "anyOf": [
                   { "type": "string" },
-                  { "type": "integer" },
+                  { "type": "number" },
                   { "type": "boolean" }
                 ]
               },
+              "minItems": 1,
               "type": "array"
             }
           ]
@@ -1037,7 +1039,7 @@
             {
               "anyOf": [
                 { "type": "string" },
-                { "type": "integer" },
+                { "type": "number" },
                 { "type": "boolean" }
               ]
             },
@@ -1045,10 +1047,11 @@
               "items": {
                 "anyOf": [
                   { "type": "string" },
-                  { "type": "integer" },
+                  { "type": "number" },
                   { "type": "boolean" }
                 ]
               },
+              "minItems": 1,
               "type": "array"
             }
           ]
@@ -1233,7 +1236,7 @@
             {
               "anyOf": [
                 { "type": "string" },
-                { "type": "integer" },
+                { "type": "number" },
                 { "type": "boolean" }
               ]
             },
@@ -1241,10 +1244,11 @@
               "items": {
                 "anyOf": [
                   { "type": "string" },
-                  { "type": "integer" },
+                  { "type": "number" },
                   { "type": "boolean" }
                 ]
               },
+              "minItems": 1,
               "type": "array"
             }
           ]
@@ -1434,7 +1438,7 @@
             {
               "anyOf": [
                 { "type": "string" },
-                { "type": "integer" },
+                { "type": "number" },
                 { "type": "boolean" }
               ]
             },
@@ -1442,10 +1446,11 @@
               "items": {
                 "anyOf": [
                   { "type": "string" },
-                  { "type": "integer" },
+                  { "type": "number" },
                   { "type": "boolean" }
                 ]
               },
+              "minItems": 1,
               "type": "array"
             }
           ]
@@ -1616,7 +1621,7 @@
             {
               "anyOf": [
                 { "type": "string" },
-                { "type": "integer" },
+                { "type": "number" },
                 { "type": "boolean" }
               ]
             },
@@ -1624,10 +1629,11 @@
               "items": {
                 "anyOf": [
                   { "type": "string" },
-                  { "type": "integer" },
+                  { "type": "number" },
                   { "type": "boolean" }
                 ]
               },
+              "minItems": 1,
               "type": "array"
             }
           ]
@@ -1831,7 +1837,7 @@
             {
               "anyOf": [
                 { "type": "string" },
-                { "type": "integer" },
+                { "type": "number" },
                 { "type": "boolean" }
               ]
             },
@@ -1839,10 +1845,11 @@
               "items": {
                 "anyOf": [
                   { "type": "string" },
-                  { "type": "integer" },
+                  { "type": "number" },
                   { "type": "boolean" }
                 ]
               },
+              "minItems": 1,
               "type": "array"
             }
           ]
@@ -1960,7 +1967,13 @@
             { "$ref": "#/definitions/cmd_task" },
             { "$ref": "#/definitions/script_task" }
           ],
-          "properties": { "capture_stdout": false }
+          "properties": {
+            "args": false,
+            "capture_stdout": false,
+            "deps": false,
+            "uses": false,
+            "uses_env": false
+          }
         },
         "cwd": {
           "description": "Specify the current working directory that this task should run with. This\ncan be a relative path from the project root or an absolute path, and\nenvironment variables can be used in the format ${VAR_NAME}.",
@@ -2072,7 +2085,7 @@
             {
               "anyOf": [
                 { "type": "string" },
-                { "type": "integer" },
+                { "type": "number" },
                 { "type": "boolean" }
               ]
             },
@@ -2080,10 +2093,11 @@
               "items": {
                 "anyOf": [
                   { "type": "string" },
-                  { "type": "integer" },
+                  { "type": "number" },
                   { "type": "boolean" }
                 ]
               },
+              "minItems": 1,
               "type": "array"
             }
           ]
@@ -2096,7 +2110,13 @@
             { "$ref": "#/definitions/cmd_task" },
             { "$ref": "#/definitions/script_task" }
           ],
-          "properties": { "capture_stdout": false }
+          "properties": {
+            "args": false,
+            "capture_stdout": false,
+            "deps": false,
+            "uses": false,
+            "uses_env": false
+          }
         },
         "cwd": {
           "description": "Specify the current working directory that this task should run with. This\ncan be a relative path from the project root or an absolute path, and\nenvironment variables can be used in the format ${VAR_NAME}.",
