@@ -4,7 +4,12 @@ import shlex
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import ConfigValidationError, ExecutionError
-from .base import PoeTask, TaskContext, parse_task_reference_name
+from .base import (
+    PoeTask,
+    TaskContext,
+    parse_task_reference_name,
+    split_task_invocation,
+)
 
 if TYPE_CHECKING:
     from ..config import PoeConfig
@@ -48,7 +53,8 @@ class RefTask(PoeTask):
         """
         fragment = super().__schema_fragment__(ctx)
         fragment["properties"].pop("executor", None)
-        fragment["properties"][cls.__key__]["pattern"] = r"\S"
+        # The content must name a task to run
+        fragment["properties"]["ref"]["pattern"] = r"\S"
         return fragment
 
     class TaskSpec(PoeTask.TaskSpec):
@@ -60,10 +66,15 @@ class RefTask(PoeTask):
             Perform validations on this TaskSpec that apply to a specific task type
             """
 
-            if not (task_name_ref := parse_task_reference_name(self.content)):
+            try:
+                tokens = shlex.split(self.content)
+            except ValueError as error:
                 raise ConfigValidationError(
-                    f"Invalid reference to task: {self.content!r}"
-                )
+                    f"Invalid ref content {self.content!r}: {error}"
+                ) from None
+            if not tokens:
+                raise ConfigValidationError("Ref task content must name a task to run")
+            task_name_ref = tokens[0]
 
             if task_name_ref not in task_specs:
                 raise ConfigValidationError(
@@ -137,7 +148,8 @@ class RefTask(PoeTask):
 
         expanded_content = env.fill_template(self._parse_content())
         invocation_tokens = tuple(
-            env.fill_template(token) for token in shlex.split(expanded_content)
+            env.fill_template(token)
+            for token in split_task_invocation(expanded_content, self.name)
         )
         if self._content_uses_extra_args():
             ref_invocation = invocation_tokens
@@ -160,6 +172,7 @@ class RefTask(PoeTask):
                 else:
                     raise
             await task_state.finalize()
+            self._save_captured_output(context, task)
             return
 
         child_task = await task.run(context=context, parent_env=env)
@@ -172,6 +185,24 @@ class RefTask(PoeTask):
                 self._warn_subtask_failure(context, error.msg)
             else:
                 raise
+        self._save_captured_output(context, task)
+
+    def _save_captured_output(self, context: RunContext, task: PoeTask):
+        """
+        The referenced task's output is saved under its own invocation, so save it
+        for this ref task too, e.g. for a task that uses this one. If the referenced
+        task failed and that was ignored, its output is empty.
+        """
+        if self.capture_stdout is not True or context.dry:
+            return
+        context.save_task_output(
+            self.invocation,
+            (
+                context.get_task_output(task.invocation, collapse_whitespace=False)
+                if context.has_task_output(task.invocation)
+                else ""
+            ).encode(),
+        )
 
     async def _run_task_graph(
         self,
