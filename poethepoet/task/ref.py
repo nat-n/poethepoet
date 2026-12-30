@@ -4,7 +4,7 @@ import shlex
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import ConfigValidationError, ExecutionError
-from .base import PoeTask, TaskContext, split_task_invocation
+from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
     from ..config import PoeConfig
@@ -156,7 +156,7 @@ class RefTask(PoeTask):
         expanded_content = env.fill_template(self._parse_content())
         invocation_tokens = tuple(
             env.fill_template(token)
-            for token in split_task_invocation(expanded_content, self.name)
+            for token in self._split_invocation(expanded_content)
         )
         if self._content_uses_extra_args():
             ref_invocation = invocation_tokens

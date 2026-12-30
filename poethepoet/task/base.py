@@ -28,21 +28,6 @@ if TYPE_CHECKING:
 _TASK_NAME_PATTERN = re.compile(r"^[^\W\d][\w:+-]*$")
 
 
-def split_task_invocation(invocation: str, task_name: str) -> tuple[str, ...]:
-    """
-    Split an expanded task invocation of the given task, i.e. its ref content or an
-    item of its deps, uses or uses_env options, into CLI tokens.
-    """
-    import shlex
-
-    try:
-        return tuple(shlex.split(invocation))
-    except ValueError as error:
-        raise ExecutionError(
-            f"Invalid task invocation {invocation!r} in task {task_name!r}: {error}"
-        ) from None
-
-
 class MetaPoeTask(type):
     """
     This metaclass makes all descendants of PoeTask (task types) register themselves on
@@ -917,20 +902,34 @@ class PoeTask(metaclass=MetaPoeTask):
 
             self.__upstream_invocations = {
                 "deps": [
-                    split_task_invocation(env.fill_template(task_ref), self.name)
+                    self._split_invocation(env.fill_template(task_ref))
                     for task_ref in options.get("deps", ())
                 ],
                 "uses": {
-                    key: split_task_invocation(env.fill_template(task_ref), self.name)
+                    key: self._split_invocation(env.fill_template(task_ref))
                     for key, task_ref in options.get("uses", {}).items()
                 },
                 "uses_env": [
-                    split_task_invocation(env.fill_template(task_ref), self.name)
+                    self._split_invocation(env.fill_template(task_ref))
                     for task_ref in uses_env_refs
                 ],
             }
 
         return self.__upstream_invocations
+
+    def _split_invocation(self, invocation: str) -> tuple[str, ...]:
+        """
+        Split an expanded task invocation of this task, i.e. its ref content or an
+        item of its deps, uses or uses_env options, into CLI tokens.
+        """
+        import shlex
+
+        try:
+            return tuple(shlex.split(invocation))
+        except ValueError as error:
+            raise ExecutionError(
+                f"Invalid task invocation {invocation!r} in task {self.name!r}: {error}"
+            ) from None
 
     def _instantiate_dep(
         self, invocation: tuple[str, ...], capture_stdout: bool
