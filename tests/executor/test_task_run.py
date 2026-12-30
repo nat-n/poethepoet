@@ -298,9 +298,9 @@ async def test_finished_task_run_releases_its_subtree(fake_poe_process):
     await parent.add_child(child)
     await child.add_child(grandchild)
     await child.finalize()
-    await grandchild.add_process(fake_poe_process(3), finalize=True)
-    released_with_child = [weakref.ref(grandchild), weakref.ref(*grandchild._processes)]
-    del grandchild
+    await grandchild.add_process(process := fake_poe_process(3), finalize=True)
+    released_with_child = [weakref.ref(grandchild), weakref.ref(process)]
+    del grandchild, process
 
     await child.wait()
     gc.collect()

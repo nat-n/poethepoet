@@ -449,9 +449,11 @@ def test_interrupt_stops_background_jobs_that_ignore_interrupts(
     assert not _is_alive(int(pid_file.read_text()))
 
 
-def _start_task_and_wait_for_pid_file(run_poe_subproc_handle, project_path, pid_file):
+def _start_task_and_wait_for_pid_file(
+    run_poe_subproc_handle, project_path, pid_file, timeout: float = 10.0
+):
     poe_handle = run_poe_subproc_handle("task", cwd=str(project_path))
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if poe_handle.process.poll() is not None:
             pytest.fail(f"Poe exited early: {poe_handle.result()}")
@@ -535,8 +537,9 @@ def test_interrupt_stops_deeply_nested_tasks(
         )
         + '\n[tool.poe.tasks.task]\nref = "level0"\n'
     )
+    # Starting 1500 levels of tasks takes a few seconds, more on a slow runner
     poe_handle = _start_task_and_wait_for_pid_file(
-        run_poe_subproc_handle, project_path, pid_file
+        run_poe_subproc_handle, project_path, pid_file, timeout=30.0
     )
 
     poe_handle.process.send_signal(sig)
