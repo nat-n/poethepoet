@@ -222,7 +222,7 @@ async def test_suppress_errors_applies_to_each_wait():
 
 async def nested_task_runs(depth: int) -> list[PoeTaskRun]:
     """
-    Return a chain of depth task runs, each the child of the one before, with every
+    Return a chain of `depth` task runs, each the child of the one before, with every
     task run but the innermost already finalized
     """
     task_runs = [PoeTaskRun(f"run{index}") for index in range(depth)]
@@ -236,8 +236,8 @@ async def nested_task_runs(depth: int) -> list[PoeTaskRun]:
 @pytest.mark.asyncio
 async def test_outcome_of_deeply_nested_task_runs_does_not_recurse(fake_poe_process):
     """
-    Nesting deeper than Python's recursion limit used to raise a RecursionError when
-    the outcome of the outermost task run was read
+    Reading the outcome of task runs nested deeper than Python's recursion limit
+    doesn't recurse through them, so it doesn't raise a RecursionError
     """
     task_runs = await nested_task_runs(3000)
     await task_runs[-1].add_process(fake_poe_process(3), finalize=True)
@@ -253,6 +253,10 @@ async def test_outcome_of_deeply_nested_task_runs_does_not_recurse(fake_poe_proc
 
 @pytest.mark.asyncio
 async def test_done_and_finalized_of_deeply_nested_running_task_runs():
+    """
+    Checking whether task runs nested deeper than Python's recursion limit are done
+    or finalized doesn't recurse, also while they are still running
+    """
     task_runs = await nested_task_runs(3000)
     assert not task_runs[0].done()
     assert not task_runs[0].finalized()
@@ -267,7 +271,8 @@ async def test_done_and_finalized_of_deeply_nested_running_task_runs():
 @pytest.mark.asyncio
 async def test_killing_deeply_nested_task_runs_does_not_recurse(fake_poe_process):
     """
-    Killing a task run, e.g. on ctrl+c, used to recurse through its descendants
+    Killing task runs nested deeper than Python's recursion limit, e.g. on ctrl+c,
+    stops the innermost process without recursing through them
     """
     task_runs = await nested_task_runs(3000)
     await task_runs[-1].add_process(process := fake_poe_process(), finalize=True)
@@ -294,22 +299,24 @@ async def test_finished_task_run_releases_its_subtree(fake_poe_process):
     await child.add_child(grandchild)
     await child.finalize()
     await grandchild.add_process(fake_poe_process(3), finalize=True)
-    released = [weakref.ref(grandchild), weakref.ref(grandchild._processes[0])]
+    released_with_child = [weakref.ref(grandchild), weakref.ref(*grandchild._processes)]
     del grandchild
 
     await child.wait()
     gc.collect()
 
-    assert [ref() for ref in released] == [None, None]
+    assert [ref() for ref in released_with_child] == [None, None]
     assert child.has_failure
     assert child.return_code == 3
-    # The parent is still running, so it keeps its children
-    assert parent._children == [child]
 
+    released_with_parent = weakref.ref(child)
+    del child
     await parent.finalize()
     await parent.wait()
+    gc.collect()
+
+    assert released_with_parent() is None
     assert parent.return_code == 3
-    assert parent._children == []
 
 
 @pytest.mark.asyncio
@@ -318,8 +325,8 @@ async def test_task_run_streaming_processes_keeps_finished_descendants_until_don
 ):
     """
     A parallel task streams the output of its descendants' processes, which it may
-    only get to once they are done, so they must not release their processes before
-    the parallel task run is done
+    only get to once they are done, so they keep their processes until the parallel
+    task run is done
     """
     parent = PoeTaskRun("parent")
     parent.stream_processes()
@@ -337,12 +344,36 @@ async def test_task_run_streaming_processes_keeps_finished_descendants_until_don
     assert streamed == [(grandchild, process)]
     assert parent.get_child_index(grandchild) == 0
 
+    released_with_parent = [weakref.ref(grandchild), weakref.ref(process)]
+    del child, grandchild, process, streamed
+    gc.collect()
+    assert all(ref() is not None for ref in released_with_parent)
+
     await parent.wait()
-    assert parent._children == []
+    gc.collect()
+    assert [ref() for ref in released_with_parent] == [None, None]
+
+
+@pytest.mark.asyncio
+async def test_streaming_processes_must_start_before_children_are_added():
+    """
+    A child added before streaming starts might already have released its processes
+    """
+    parent = PoeTaskRun("parent")
+    await parent.add_child(PoeTaskRun("child"))
+    with pytest.raises(RuntimeError, match="already has children"):
+        parent.stream_processes()
 
 
 @pytest.mark.asyncio
 async def test_ignore_failure_applies_through_finished_subtrees(fake_poe_process):
+    """
+    The ignore_fail and force_failure settings of a task run apply to the outcomes
+    that its finished children recorded. They are set here from outside the task
+    run's task, which only works because it is not done yet, whereas tasks set them
+    from within their own task.
+    """
+
     async def nested_failure(*returncodes: int) -> tuple[PoeTaskRun, PoeTaskRun]:
         parent = PoeTaskRun("parent")
         child = PoeTaskRun("child")
@@ -376,6 +407,10 @@ async def test_ignore_failure_applies_through_finished_subtrees(fake_poe_process
 
 @pytest.mark.asyncio
 async def test_killing_a_task_run_leaves_finished_children_alone(fake_poe_process):
+    """
+    Killing a task run stops the processes of its running children, and leaves the
+    outcome of children that are done as it was
+    """
     parent = PoeTaskRun("parent")
     finished = PoeTaskRun("finished")
     running = PoeTaskRun("running")
@@ -393,3 +428,41 @@ async def test_killing_a_task_run_leaves_finished_children_alone(fake_poe_proces
     assert not finished.has_failure
     assert finished.return_code == 0
     assert running.has_failure
+
+
+@pytest.mark.asyncio
+async def test_killing_a_finished_task_run_keeps_its_outcome(fake_poe_process):
+    task_run = PoeTaskRun("test")
+    await task_run.add_process(fake_poe_process(3), finalize=True)
+    await task_run.wait()
+
+    await task_run.kill()
+    await task_run.wait()
+
+    assert task_run.has_failure
+    assert task_run.return_code == 3
+
+
+@pytest.mark.asyncio
+async def test_events_report_children_that_are_already_done(fake_poe_process):
+    parent = PoeTaskRun("parent")
+    finished = PoeTaskRun("finished")
+    failing = PoeTaskRun("failing")
+    for child in (finished, failing):
+        await parent.add_child(child)
+    await parent.finalize()
+    await finished.add_process(fake_poe_process(0), finalize=True)
+    await failing.add_process(process := fake_poe_process(), finalize=True)
+    await finished.wait()
+
+    events = []
+    async with asyncio.timeout(5):
+        async for event in parent.events():
+            events.append(event)
+            if len(events) == 1:
+                process.exit(2)
+
+    assert sorted((type(event).__name__, event.name) for event in events) == [
+        ("PoeTaskRunCompletion", "finished"),
+        ("PoeTaskRunError", "failing"),
+    ]

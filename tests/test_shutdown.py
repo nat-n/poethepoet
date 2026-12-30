@@ -517,14 +517,15 @@ def test_interrupt_stops_the_task_and_exits_with_the_signal_status(
     assert _wait_for_pid_exit(int(pid_file.read_text()))
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
 @pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
 def test_interrupt_stops_deeply_nested_tasks(
     run_poe_subproc_handle, temp_pyproject, deeply_nested_tasks, tmp_path, sig
 ):
     """
-    Stopping tasks nested deeper than Python's recursion limit used to recurse
-    through every level
+    Tasks nested deeper than Python's recursion limit are stopped on ctrl+c or
+    SIGTERM without recursing through every level
     """
     pid_file = tmp_path / "child.pid"
     project_path = temp_pyproject(

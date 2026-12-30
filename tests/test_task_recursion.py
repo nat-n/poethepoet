@@ -334,6 +334,7 @@ def test_invalid_max_recursion_is_rejected(
     assert result.stdout == ""
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "task_def",
     ['sequence = ["a"]', 'ref = "a"', 'parallel = ["a"]'],
@@ -343,8 +344,8 @@ def test_deep_recursion_fails_at_max_recursion_without_crashing(
     temp_pyproject, run_poe_subproc, task_def
 ):
     """
-    Recursing deeper than Python's recursion limit used to crash with a
-    RecursionError when the outcome of the outermost task run was read
+    Recursing deeper than Python's recursion limit fails with the max_recursion
+    error, rather than crashing with a RecursionError
     """
     project_path = temp_pyproject(f"""
         [tool.poe]
@@ -361,6 +362,7 @@ def test_deep_recursion_fails_at_max_recursion_without_crashing(
     assert "Traceback" not in result.capture + result.stderr
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("innermost", "outermost", "expected_code", "expected_stdout"),
     [

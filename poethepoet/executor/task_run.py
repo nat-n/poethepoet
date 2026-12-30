@@ -149,8 +149,12 @@ class PoeTaskRun:
         Indicate that the processes of this task run and its descendants will be read
         with processes(), so that descendants that are done keep their processes and
         child task runs until this one is done. This must happen before any child task
-        run is added.
+        run is added, because a child added before it might release its processes first.
         """
+        if self._children:
+            raise RuntimeError(
+                "Cannot stream processes of PoeTaskRun that already has children"
+            )
         self._streams_processes = True
 
     def force_failure(self):
@@ -446,8 +450,9 @@ class PoeTaskRun:
 
         # This doesn't recurse, so that stopping a deeply nested task run doesn't raise
         # a RecursionError. Task runs are visited parents first, and their stopping
-        # tasks are created children first, so that each one can wait for those of its
-        # children. Task runs that are done have nothing left to stop.
+        # tasks are created children first, so that each one can wait for those of
+        # its children. Task runs that have recorded their outcome have nothing left
+        # to stop.
         current_task = asyncio.current_task()
         stopping_runs: list[tuple[PoeTaskRun, list[PoeProcess]]] = []
         stack: list[PoeTaskRun] = [self]
@@ -524,10 +529,11 @@ class PoeTaskRun:
     def _freeze(self) -> None:
         """
         Record the outcome of this task run, which is done, and release its child task
-        runs and processes, so that finished subtrees don't stay in memory and
-        reading the outcome of a deeply nested task run doesn't recurse through all of
-        its descendants. Each child task run is frozen before its parent, because the
-        parent waits for it to be done first.
+        runs and processes, unless a task run it runs within streams their processes,
+        so that finished subtrees don't stay in memory and reading the outcome of a
+        deeply nested task run doesn't recurse through all of its descendants. Each
+        child task run is frozen before its parent, because the parent waits for it to
+        be done first.
         """
         if (return_code := self.return_code) is None:
             # Not expected, because the processes and child task runs are done

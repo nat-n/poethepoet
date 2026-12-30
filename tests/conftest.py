@@ -562,7 +562,7 @@ def try_rm_dir(location: Path):
 @pytest.fixture
 def deeply_nested_tasks():
     """
-    Return a function that generates task definitions that nest depth levels of
+    Return a function that generates task definitions that nest `depth` levels of
     sequence, ref and parallel tasks within each other, from level0 at the outermost
     to the innermost task definition given.
     """
