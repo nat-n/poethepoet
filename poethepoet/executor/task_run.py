@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         Callable,
         Collection,
         Coroutine,
+        Iterator,
         Mapping,
     )
 
@@ -67,6 +68,13 @@ class PoeTaskRun:
     _ignore_failure: bool = False
     _ignore_failure_codes: Collection[int] = ()
     _waiting: asyncio.Future | None = None
+    # Set once this task run is done: its final (has_failure, return_code)
+    _outcome: tuple[bool, int] | None = None
+    # Whether processes() is used to stream the processes of this task run's subtree
+    _streams_processes: bool = False
+    # Whether a task run that this one runs within streams the processes of its
+    # subtree, so that this one keeps its children and processes when it is done
+    _streamed: bool = False
 
     def __init__(
         self,
@@ -113,6 +121,7 @@ class PoeTaskRun:
         created, so that its recursions are complete when the task starts.
         """
         self._parent = parent
+        self._streamed = parent._streamed or parent._streams_processes
         self.recursions = (
             {
                 **parent.recursions,
@@ -134,6 +143,15 @@ class PoeTaskRun:
         if not child.parent:
             return -1
         return self._children.index(child)
+
+    def stream_processes(self):
+        """
+        Indicate that the processes of this task run and its descendants will be read
+        with processes(), so that descendants that are done keep their processes and
+        child task runs until this one is done. This must happen before any child task
+        run is added.
+        """
+        self._streams_processes = True
 
     def force_failure(self):
         """
@@ -161,17 +179,30 @@ class PoeTaskRun:
         Check if the task and all subtasks have been finalized, meaning no more
         processes or child tasks can be added.
         """
-        return self._finalized and all(child.finalized() for child in self._children)
+        return all(run._finalized for run in self._live_subtree())
 
     def done(self) -> bool:
         """
         Check if the task is done, meaning all processes and child tasks have completed.
         """
-        return (
-            self._finalized
-            and all(process.returncode is not None for process in self._processes)
-            and all(child.done() for child in self._children)
+        return all(
+            run._finalized
+            and all(process.returncode is not None for process in run._processes)
+            for run in self._live_subtree()
         )
+
+    def _live_subtree(self) -> Iterator[PoeTaskRun]:
+        """
+        Iterate over this task run and its descendants, except for the descendants of
+        any that are done. This doesn't recurse, so that a deeply nested task run
+        doesn't raise a RecursionError.
+        """
+        stack: list[PoeTaskRun] = [self]
+        while stack:
+            run = stack.pop()
+            yield run
+            if run._outcome is None:
+                stack.extend(reversed(run._children))
 
     async def events(self) -> AsyncIterable[PoeTaskRunEvent]:
         """
@@ -290,6 +321,8 @@ class PoeTaskRun:
         Check if the task has failed. A task is considered failed if any of its
         processes or child tasks have failed, unless ignore_failure is set.
         """
+        if self._outcome is not None:
+            return self._outcome[0]
         if self._ignore_failure and not self._ignore_failure_codes:
             return False
 
@@ -321,6 +354,8 @@ class PoeTaskRun:
         If force_failure is set, return at least 1 if everything else is zero.
         If ignore_failure is set, always return 0 regardless of actual return codes.
         """
+        if self._outcome is not None:
+            return self._outcome[1]
         if any(process.returncode is None for process in self._processes):
             return None
         child_return_codes = [
@@ -409,18 +444,37 @@ class PoeTaskRun:
         if self._stopping:
             return self._stopping
 
-        self._finalized = True
-        if asyncio.current_task() is not self.asyncio_task:
-            self.asyncio_task.cancel()
-        stopping_children = [child._start_stopping() for child in self._children]
-        running_processes = [
-            process for process in self._processes if process.returncode is None
-        ]
-        self._killed_processes.update(running_processes)
-        self._stopping = asyncio.create_task(
-            self._stop(running_processes, stopping_children),
-            name=f"PoeTaskRun._stop:{self.name}",
-        )
+        # This doesn't recurse, so that stopping a deeply nested task run doesn't raise
+        # a RecursionError. Task runs are visited parents first, and their stopping
+        # tasks are created children first, so that each one can wait for those of its
+        # children. Task runs that are done have nothing left to stop.
+        current_task = asyncio.current_task()
+        stopping_runs: list[tuple[PoeTaskRun, list[PoeProcess]]] = []
+        stack: list[PoeTaskRun] = [self]
+        while stack:
+            run = stack.pop()
+            if run._stopping or (run is not self and run._outcome is not None):
+                continue
+            run._finalized = True
+            if current_task is not run.asyncio_task:
+                run.asyncio_task.cancel()
+            running_processes = [
+                process for process in run._processes if process.returncode is None
+            ]
+            run._killed_processes.update(running_processes)
+            stopping_runs.append((run, running_processes))
+            stack.extend(run._children)
+
+        for run, running_processes in reversed(stopping_runs):
+            run._stopping = asyncio.create_task(
+                run._stop(
+                    running_processes,
+                    [child._stopping for child in run._children if child._stopping],
+                ),
+                name=f"PoeTaskRun._stop:{run.name}",
+            )
+
+        assert self._stopping
         return self._stopping
 
     async def _stop(
@@ -465,6 +519,28 @@ class PoeTaskRun:
             await child.wait(suppress_errors=True)
         if self._stopping:
             await asyncio.wait([self._stopping])
+        self._freeze()
+
+    def _freeze(self) -> None:
+        """
+        Record the outcome of this task run, which is done, and release its child task
+        runs and processes, so that finished subtrees don't stay in memory and
+        reading the outcome of a deeply nested task run doesn't recurse through all of
+        its descendants. Each child task run is frozen before its parent, because the
+        parent waits for it to be done first.
+        """
+        if (return_code := self.return_code) is None:
+            # Not expected, because the processes and child task runs are done
+            return
+        self._outcome = (self.has_failure, return_code)
+        if not self._streamed:
+            # A task run that streams the processes of its subtree may only get to
+            # them after they are done, so then they are released along with it
+            self._children = []
+            self._failed_children = []
+            self._processes = []
+        self._killed_processes = set()
+        self._new_process_callbacks = []
 
     async def processes(self) -> AsyncIterable[tuple[PoeTaskRun, PoeProcess]]:
         """
@@ -487,7 +563,7 @@ class PoeTaskRun:
 
     async def _iter_children(self) -> AsyncIterable[PoeTaskRun]:
         cursor = 0
-        while cursor < len(self._children) or not self.finalized():
+        while cursor < len(self._children) or not self._finalized:
             if cursor < len(self._children):
                 child = self._children[cursor]
                 yield child
@@ -497,7 +573,7 @@ class PoeTaskRun:
 
     async def _iter_processes(self) -> AsyncIterable[tuple[PoeTaskRun, PoeProcess]]:
         cursor = 0
-        while cursor < len(self._processes) or not self.finalized():
+        while cursor < len(self._processes) or not self._finalized:
             if cursor < len(self._processes):
                 process = self._processes[cursor]
                 yield self, process

@@ -1,4 +1,6 @@
 import asyncio
+import gc
+import weakref
 from itertools import pairwise
 
 import pytest
@@ -216,3 +218,178 @@ async def test_suppress_errors_applies_to_each_wait():
     with pytest.raises(RuntimeError, match="boom"):
         await task_run.wait(suppress_errors=False)
     await task_run.wait()
+
+
+async def nested_task_runs(depth: int) -> list[PoeTaskRun]:
+    """
+    Return a chain of depth task runs, each the child of the one before, with every
+    task run but the innermost already finalized
+    """
+    task_runs = [PoeTaskRun(f"run{index}") for index in range(depth)]
+    for parent, child in pairwise(task_runs):
+        await parent.add_child(child)
+    for task_run in task_runs[:-1]:
+        await task_run.finalize()
+    return task_runs
+
+
+@pytest.mark.asyncio
+async def test_outcome_of_deeply_nested_task_runs_does_not_recurse(fake_poe_process):
+    """
+    Nesting deeper than Python's recursion limit used to raise a RecursionError when
+    the outcome of the outermost task run was read
+    """
+    task_runs = await nested_task_runs(3000)
+    await task_runs[-1].add_process(fake_poe_process(3), finalize=True)
+
+    async with asyncio.timeout(30):
+        await task_runs[0].wait()
+
+    assert task_runs[0].has_failure
+    assert task_runs[0].return_code == 3
+    assert task_runs[0].done()
+    assert task_runs[0].finalized()
+
+
+@pytest.mark.asyncio
+async def test_done_and_finalized_of_deeply_nested_running_task_runs():
+    task_runs = await nested_task_runs(3000)
+    assert not task_runs[0].done()
+    assert not task_runs[0].finalized()
+
+    await task_runs[-1].finalize()
+    assert task_runs[0].finalized()
+    async with asyncio.timeout(30):
+        await task_runs[0].wait()
+    assert task_runs[0].done()
+
+
+@pytest.mark.asyncio
+async def test_killing_deeply_nested_task_runs_does_not_recurse(fake_poe_process):
+    """
+    Killing a task run, e.g. on ctrl+c, used to recurse through its descendants
+    """
+    task_runs = await nested_task_runs(3000)
+    await task_runs[-1].add_process(process := fake_poe_process(), finalize=True)
+
+    async with asyncio.timeout(30):
+        await task_runs[0].kill()
+        assert process.stop_requests == ["interrupt"]
+        await task_runs[0].wait()
+
+    assert task_runs[0].has_failure
+    assert task_runs[-1].has_failure
+
+
+@pytest.mark.asyncio
+async def test_finished_task_run_releases_its_subtree(fake_poe_process):
+    """
+    A task run that is done keeps its outcome, but not its child task runs and
+    processes, so that a long running task doesn't hold every finished subtree
+    """
+    parent = PoeTaskRun("parent")
+    child = PoeTaskRun("child")
+    grandchild = PoeTaskRun("grandchild")
+    await parent.add_child(child)
+    await child.add_child(grandchild)
+    await child.finalize()
+    await grandchild.add_process(fake_poe_process(3), finalize=True)
+    released = [weakref.ref(grandchild), weakref.ref(grandchild._processes[0])]
+    del grandchild
+
+    await child.wait()
+    gc.collect()
+
+    assert [ref() for ref in released] == [None, None]
+    assert child.has_failure
+    assert child.return_code == 3
+    # The parent is still running, so it keeps its children
+    assert parent._children == [child]
+
+    await parent.finalize()
+    await parent.wait()
+    assert parent.return_code == 3
+    assert parent._children == []
+
+
+@pytest.mark.asyncio
+async def test_task_run_streaming_processes_keeps_finished_descendants_until_done(
+    fake_poe_process,
+):
+    """
+    A parallel task streams the output of its descendants' processes, which it may
+    only get to once they are done, so they must not release their processes before
+    the parallel task run is done
+    """
+    parent = PoeTaskRun("parent")
+    parent.stream_processes()
+    child = PoeTaskRun("child")
+    grandchild = PoeTaskRun("grandchild")
+    await parent.add_child(child)
+    await child.add_child(grandchild)
+    await child.finalize()
+    await grandchild.add_process(process := fake_poe_process(0), finalize=True)
+    await child.wait()
+    await parent.finalize()
+
+    async with asyncio.timeout(5):
+        streamed = [item async for item in parent.processes()]
+    assert streamed == [(grandchild, process)]
+    assert parent.get_child_index(grandchild) == 0
+
+    await parent.wait()
+    assert parent._children == []
+
+
+@pytest.mark.asyncio
+async def test_ignore_failure_applies_through_finished_subtrees(fake_poe_process):
+    async def nested_failure(*returncodes: int) -> tuple[PoeTaskRun, PoeTaskRun]:
+        parent = PoeTaskRun("parent")
+        child = PoeTaskRun("child")
+        await parent.add_child(child)
+        await parent.finalize()
+        for returncode in returncodes:
+            grandchild = PoeTaskRun("grandchild")
+            await child.add_child(grandchild)
+            await grandchild.add_process(fake_poe_process(returncode), finalize=True)
+        await child.finalize()
+        return parent, child
+
+    parent, child = await nested_failure(3)
+    child.ignore_failure()
+    await parent.wait()
+    assert not parent.has_failure
+    assert parent.return_code == 0
+
+    parent, child = await nested_failure(3, 4)
+    child.ignore_failure([3])
+    await parent.wait()
+    assert parent.has_failure
+    assert parent.return_code == 4
+
+    parent, child = await nested_failure(0)
+    child.force_failure()
+    await parent.wait()
+    assert parent.has_failure
+    assert parent.return_code == 1
+
+
+@pytest.mark.asyncio
+async def test_killing_a_task_run_leaves_finished_children_alone(fake_poe_process):
+    parent = PoeTaskRun("parent")
+    finished = PoeTaskRun("finished")
+    running = PoeTaskRun("running")
+    for child in (finished, running):
+        await parent.add_child(child)
+    await parent.finalize()
+    await finished.add_process(fake_poe_process(0), finalize=True)
+    await running.add_process(process := fake_poe_process(), finalize=True)
+    await finished.wait()
+
+    await parent.kill()
+    await parent.wait()
+
+    assert process.stop_requests == ["interrupt"]
+    assert not finished.has_failure
+    assert finished.return_code == 0
+    assert running.has_failure

@@ -560,6 +560,34 @@ def try_rm_dir(location: Path):
 
 
 @pytest.fixture
+def deeply_nested_tasks():
+    """
+    Return a function that generates task definitions that nest depth levels of
+    sequence, ref and parallel tasks within each other, from level0 at the outermost
+    to the innermost task definition given.
+    """
+
+    def deeply_nested_tasks(depth: int, innermost: str) -> str:
+        task_defs = [
+            'sequence = ["level{}"]',
+            'ref = "level{}"',
+            'parallel = ["level{}"]',
+        ]
+        return "\n".join(
+            [
+                *(
+                    f"[tool.poe.tasks.level{index}]\n"
+                    + task_defs[index % len(task_defs)].format(index + 1)
+                    for index in range(depth)
+                ),
+                f"[tool.poe.tasks.level{depth}]\n{innermost}",
+            ]
+        )
+
+    return deeply_nested_tasks
+
+
+@pytest.fixture
 def temp_pyproject(tmp_path):
     """Return function which generates pyproject.toml with the given content"""
 
