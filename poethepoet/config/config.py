@@ -175,6 +175,10 @@ class PoeConfig:
         return self._project_config.options.default_array_item_task_type
 
     @property
+    def max_recursion(self) -> int:
+        return self._project_config.options.max_recursion
+
+    @property
     def shell_interpreter(self) -> tuple[str, ...]:
         raw_value = self._project_config.options.shell_interpreter
         if isinstance(raw_value, list):

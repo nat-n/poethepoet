@@ -365,6 +365,8 @@ help = "Test then build"
 
 Invoking poe from inside a task body starts a fresh poe process that re-reads config and re-resolves the executor/venv, and the dependency is invisible to poe's own graph — so you lose dependency dedup, ordering guarantees, dry-run visibility (`poe -d`), and completion. It also can't reach a private `_`-task at all, since those refuse direct invocation.
 
+A task that runs itself, directly or via other tasks (e.g. a `sequence` item or `switch` case that refs it), fails by default. To allow a loop that ends, set the global option `max_recursion` to how many times a task may run within itself.
+
 ---
 
 ## Keep the task set clean

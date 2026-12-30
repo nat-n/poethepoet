@@ -1,0 +1,6 @@
+# expected_error: Option 'max_recursion' must have a value of type: int
+[tool.poe]
+max_recursion = true
+
+[tool.poe.tasks.a]
+cmd = "echo a"

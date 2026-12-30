@@ -312,6 +312,12 @@ class ProjectConfig(ConfigPartition):
         Load dynamically generated tasks from one or more python functions.
         """
 
+        max_recursion: Annotated[int, Metadata(minimum=0)] = 0
+        """
+        Set how many times a task may run within itself, directly or via other tasks.
+        By default a task that runs itself fails, rather than recursing forever.
+        """
+
         poetry_command: str = "poe"
         """
         Change the name of the task poe registers with poetry when used as a

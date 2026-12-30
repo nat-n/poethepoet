@@ -1,0 +1,7 @@
+# expected_error: Option 'prefix_max' must have a value of type: int
+[tool.poe.tasks.a]
+cmd = "echo a"
+
+[tool.poe.tasks.p]
+parallel = ["a"]
+prefix_max = true

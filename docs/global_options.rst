@@ -21,6 +21,9 @@ The following options can be set for all tasks in a project directly under ``[to
 **shell_interpreter** : ``str`` | ``list[str]`` :ref:`📖<Change the default shell interpreter>`
   Change the default interpreter to use for executing :doc:`shell tasks<../tasks/task_types/shell>`.
 
+**max_recursion** : ``int`` :ref:`📖<Recursive tasks>`
+  Set how many times a task may run within itself, directly or via other tasks. The default is ``0``, so a task that runs itself fails rather than recursing forever.
+
 **poetry_command** : ``str`` :ref:`📖<Configuring the plugin>`
   Change the name of the task poe registers with poetry when used as a plugin.
 

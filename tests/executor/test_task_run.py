@@ -1,4 +1,5 @@
 import asyncio
+from itertools import pairwise
 
 import pytest
 
@@ -126,3 +127,92 @@ async def test_return_code_reports_the_child_that_failed_first_in_time(
     await parent.wait()
 
     assert parent.return_code == 3
+
+
+@pytest.mark.asyncio
+async def test_set_parent_counts_recursions_of_named_task_runs():
+    root = PoeTaskRun("a")
+    inline = PoeTaskRun("a[0]", named=False)
+    middle = PoeTaskRun("b")
+    leaf = PoeTaskRun("a")
+    await root.add_child(inline)
+    await inline.add_child(middle)
+    await middle.add_child(leaf)
+    assert root.recursions == {}
+    assert inline.recursions == {"a": 1}
+    assert middle.recursions == {"a": 1}
+    assert leaf.recursions == {"a": 1, "b": 1}
+
+
+@pytest.mark.asyncio
+async def test_recursions_are_set_before_child_task_starts():
+    """
+    A task run's task checks its recursions as it starts, which relies on its parent
+    being set as soon as it is created, before yielding to the event loop
+    """
+    seen_at_start = []
+
+    async def record_recursions(task_run: PoeTaskRun):
+        seen_at_start.append(dict(task_run.recursions))
+
+    parent = PoeTaskRun("parent")
+    await parent.add_child(PoeTaskRun("child", record_recursions))
+    await parent.finalize()
+    await parent.wait()
+    assert seen_at_start == [{"parent": 1}]
+
+
+@pytest.mark.asyncio
+async def test_waiting_on_nested_task_runs_waits_on_each_once(monkeypatch):
+    """
+    Every caller shares one wait per task run, so waiting on deeply nested task runs
+    takes time linear in their depth, rather than each level waiting on its whole
+    subtree again
+    """
+    wait_count = 0
+    wait_until_done = PoeTaskRun._wait_until_done
+
+    async def counting_wait_until_done(self):
+        nonlocal wait_count
+        wait_count += 1
+        await wait_until_done(self)
+
+    monkeypatch.setattr(PoeTaskRun, "_wait_until_done", counting_wait_until_done)
+
+    depth = 300
+    task_runs = [PoeTaskRun(f"run{index}") for index in range(depth)]
+    for parent, child in pairwise(task_runs):
+        await parent.add_child(child)
+    for task_run in reversed(task_runs):
+        await task_run.finalize()
+
+    await task_runs[0].wait()
+    await task_runs[0].wait()
+    assert wait_count == depth
+
+
+@pytest.mark.asyncio
+async def test_cancelling_one_wait_does_not_cancel_others():
+    task_run = PoeTaskRun("test")
+    first_wait = asyncio.create_task(task_run.wait())
+    second_wait = asyncio.create_task(task_run.wait())
+    await asyncio.sleep(0)
+
+    first_wait.cancel()
+    await task_run.finalize()
+    await asyncio.wait_for(second_wait, timeout=5)
+    assert first_wait.cancelled()
+    assert second_wait.done()
+    assert not second_wait.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_suppress_errors_applies_to_each_wait():
+    async def fail(task_run: PoeTaskRun):
+        raise RuntimeError("boom")
+
+    task_run = PoeTaskRun("test", fail)
+    await task_run.wait()
+    with pytest.raises(RuntimeError, match="boom"):
+        await task_run.wait(suppress_errors=False)
+    await task_run.wait()

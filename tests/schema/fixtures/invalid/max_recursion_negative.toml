@@ -1,0 +1,6 @@
+# expected_error: is below minimum 0
+[tool.poe]
+max_recursion = -1
+
+[tool.poe.tasks.a]
+cmd = "echo a"

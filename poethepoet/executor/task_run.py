@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         Callable,
         Collection,
         Coroutine,
+        Mapping,
     )
 
     from .base import PoeProcess
@@ -65,13 +66,19 @@ class PoeTaskRun:
     _parent: PoeTaskRun | None = None
     _ignore_failure: bool = False
     _ignore_failure_codes: Collection[int] = ()
+    _waiting: asyncio.Future | None = None
 
     def __init__(
         self,
         name: str,
         task_callable: Callable[[PoeTaskRun], Coroutine] = async_noop,
+        named: bool = True,
     ):
         self.name = name
+        self.named = named
+        # For each named task (not an inline subtask) that this task run runs within,
+        # how many times it does
+        self.recursions: Mapping[str, int] = {}
         self.asyncio_task = asyncio.create_task(
             task_callable(self), name=f"PoeTaskRun:{self.name}"
         )
@@ -98,6 +105,22 @@ class PoeTaskRun:
     @property
     def parent(self) -> PoeTaskRun | None:
         return self._parent
+
+    def set_parent(self, parent: PoeTaskRun):
+        """
+        Register the task run that this one runs within. This must happen before this
+        task run's task starts, i.e. without yielding to the event loop after it is
+        created, so that its recursions are complete when the task starts.
+        """
+        self._parent = parent
+        self.recursions = (
+            {
+                **parent.recursions,
+                parent.name: parent.recursions.get(parent.name, 0) + 1,
+            }
+            if parent.named
+            else parent.recursions
+        )
 
     def get_child_index(self, child: PoeTaskRun) -> int:
         """
@@ -349,7 +372,7 @@ class PoeTaskRun:
         if self._finalized:
             raise RuntimeError("Cannot add child to completed PoeTaskRun")
         self._children.append(child)
-        child._parent = self
+        child.set_parent(self)
         await self._notify_update()
 
         async def notify(event: PoeTaskRunEvent):
@@ -416,12 +439,23 @@ class PoeTaskRun:
         and any kill in progress, and then raise the error it failed with, unless
         suppress_errors is set.
         """
+        # Every caller awaits the same future, so that waiting on a deeply nested
+        # task run doesn't await a separate chain of child waits for each caller.
+        # Shielding it means that cancelling one caller doesn't cancel the others.
+        if self._waiting is None:
+            self._waiting = asyncio.ensure_future(self._wait_until_done())
+        await asyncio.shield(self._waiting)
+
+        if not suppress_errors:
+            self.asyncio_task.result()
+
+    async def _wait_until_done(self) -> None:
         while not self._finalized:
             await self._wait_for_update()
 
-        # Wait on these without taking on how they ended, so that cancelling the caller
-        # still takes effect, and so that a failed task run is fully stopped before
-        # its error is raised
+        # Wait on these without taking on how they ended, so that the shared future
+        # doesn't take on this task's error or cancellation, and so that a failed task
+        # run is fully stopped before its error is raised
         await asyncio.wait([self.asyncio_task])
         for process in self._processes:
             await process.wait()
@@ -431,9 +465,6 @@ class PoeTaskRun:
             await child.wait(suppress_errors=True)
         if self._stopping:
             await asyncio.wait([self._stopping])
-
-        if not suppress_errors:
-            self.asyncio_task.result()
 
     async def processes(self) -> AsyncIterable[tuple[PoeTaskRun, PoeProcess]]:
         """
