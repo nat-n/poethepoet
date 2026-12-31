@@ -275,6 +275,10 @@ class PoetryPlugin(ApplicationPlugin):
 
             poe = PoeCommand.get_poe(application, event.io, poe_config)
             definition = poe_config._project_config.options.poetry_hooks[hook]
+            if isinstance(definition, str) and not definition.strip():
+                poe.io.print_warning(f"Skipping empty poetry hook {hook!r}")
+                return
+
             try:
                 args = _get_hook_args(
                     event.io,

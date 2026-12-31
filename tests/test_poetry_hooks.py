@@ -283,6 +283,31 @@ def test_real_poetry_hook_failure_stops_command(run_poetry_2, hook, temp_pyproje
 
 
 @pytest.mark.slow
+def test_real_poetry_skips_empty_hooks_with_a_warning(run_poetry_2, temp_pyproject):
+    project = temp_pyproject("""
+        [tool.poetry]
+        name = "empty-hooks"
+        version = "0.1.0"
+        description = ""
+        authors = []
+        [tool.poetry.dependencies]
+        python = ">=3.11"
+        [tool.poe]
+        executor = "simple"
+        [tool.poe.poetry_hooks]
+        pre_version = ""
+        post_version = " "
+    """)
+    result = run_poetry_2(["version"], cwd=project)
+    assert result.code == 0, result
+    assert result.stdout == (
+        "Warning: Skipping empty poetry hook 'pre_version'\n"
+        "empty-hooks 0.1.0\n"
+        "Warning: Skipping empty poetry hook 'post_version'\n"
+    )
+
+
+@pytest.mark.slow
 def test_real_poetry_error_is_reported_when_post_hook_also_fails(
     run_poetry_2, temp_pyproject
 ):
