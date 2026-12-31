@@ -36,6 +36,9 @@ The workflow can also be started by hand. From a release tag it is a dry run by 
 or a real run to retry an update. From a branch it is always a dry run, so an unreleased
 schema can't be pushed. Dry runs don't use the token.
 
+PRs that change the schema, the script or the workflow also get a dry run, so a schema
+that SchemaStore would reject is caught before it is merged.
+
 The logic lives in a stdlib-only `scripts/schemastore_pr.py` with a `--dry-run` flag, so
 it can be tried locally and the workflow stays thin.
 
@@ -90,5 +93,6 @@ to a test branch on the fork while the fork is behind.
 
 - The link goes in the workflow summary rather than an issue, which would be noisier.
 - A separate workflow that CI calls, so that it is easier to test.
+- A dry run on PRs, so that schema problems don't wait until a release.
 - A fine-grained token instead of a deploy key, because it has an explicit permission
   for pushing workflow file changes.

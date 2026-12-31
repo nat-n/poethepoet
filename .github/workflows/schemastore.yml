@@ -1,8 +1,14 @@
 name: Update SchemaStore
 
-# Called by the CI workflow after a release. It can also be run by hand: from a release
-# tag to retry an update, or from any branch as a dry run.
+# Called by the CI workflow after a release. It also does a dry run for PRs that affect
+# it, and can be run by hand: from a release tag to retry an update, or from any branch as
+# a dry run.
 on:
+  pull_request:
+    paths:
+      - docs/_static/partial-poe.json
+      - scripts/schemastore_pr.py
+      - .github/workflows/schemastore.yml
   workflow_call:
     secrets:
       PUSH_TO_SCHEMASTORE_FORK:
@@ -19,7 +25,7 @@ permissions:
   contents: read
 
 env:
-  # Branches have no release version, so dry runs from them use a placeholder
+  # PRs and branches have no release version, so their dry runs use a placeholder
   RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
 
 jobs:
