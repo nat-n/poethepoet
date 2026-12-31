@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+from http.client import HTTPException
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
@@ -59,6 +60,15 @@ def _without_comment(schema: str) -> dict[str, Any]:
 
 def pr_title(tag: str) -> str:
     return f"Update partial-poe.json for poethepoet {tag}"
+
+
+def pr_body(tag: str) -> str:
+    return (
+        "Updates partial-poe.json to the version generated for "
+        f"[poethepoet {tag}]({POE_REPO_URL}/releases/tag/{tag}).\n\n"
+        "Copied unchanged from "
+        f"{POE_REPO_URL}/blob/{tag}/docs/_static/partial-poe.json"
+    )
 
 
 def write_summary(text: str) -> None:
@@ -115,7 +125,8 @@ def publish(tag: str, clone_dir: Path, *, dry_run: bool = False) -> None:
     if pr_url := find_open_pr():
         write_summary(
             f"The [open SchemaStore PR]({pr_url}) now contains the schema from {tag}. "
-            f"Update its title to: `{pr_title(tag)}`"
+            "Update its title and description to:\n\n"
+            f"```\n{pr_title(tag)}\n\n{pr_body(tag)}\n```"
         )
     else:
         write_summary(f"[Open the SchemaStore PR for {tag}]({compare_url(tag)})")
@@ -125,18 +136,7 @@ def compare_url(tag: str) -> str:
     """
     A link to GitHub's form for opening a PR from the fork, with the content filled in
     """
-    query = urlencode(
-        {
-            "quick_pull": 1,
-            "title": pr_title(tag),
-            "body": (
-                "Updates partial-poe.json to the version generated for "
-                f"[poethepoet {tag}]({POE_REPO_URL}/releases/tag/{tag}).\n\n"
-                "Copied unchanged from "
-                f"{POE_REPO_URL}/blob/{tag}/docs/_static/partial-poe.json"
-            ),
-        }
-    )
+    query = urlencode({"quick_pull": 1, "title": pr_title(tag), "body": pr_body(tag)})
     return (
         f"https://github.com/{UPSTREAM_REPO}/compare/"
         f"{BASE_BRANCH}...{FORK_OWNER}:{FORK_BRANCH}?{query}"
@@ -156,7 +156,7 @@ def find_open_pr() -> str | None:
     try:
         with urlopen(request, timeout=10) as response:
             pull_requests = json.load(response)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, HTTPException) as error:
         print(f"Couldn't check for an open PR: {error}", file=sys.stderr)
         return None
 

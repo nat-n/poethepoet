@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 import subprocess
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
@@ -217,9 +218,10 @@ def test_find_open_pr(schemastore_pr, monkeypatch, response, expected):
     assert requests[0].get_header("Authorization") == "Bearer test-token"
 
 
-def test_find_open_pr_returns_none_on_error(schemastore_pr, monkeypatch):
+@pytest.mark.parametrize("error", [URLError("offline"), IncompleteRead(b"[")])
+def test_find_open_pr_returns_none_on_error(schemastore_pr, monkeypatch, error):
     def fail(*args, **kwargs):
-        raise URLError("offline")
+        raise error
 
     monkeypatch.setattr(schemastore_pr, "urlopen", fail)
     assert schemastore_pr.find_open_pr() is None
@@ -247,7 +249,9 @@ def test_publish_links_existing_pr(
     schemastore_pr.publish("v0.2.0", clone_dir)
     output = capsys.readouterr().out
     assert pr_url in output
-    assert "Update partial-poe.json for poethepoet v0.2.0" in output
+    # The open PR may describe an older release
+    assert schemastore_pr.pr_title("v0.2.0") in output
+    assert schemastore_pr.pr_body("v0.2.0") in output
     assert schemastore_pr.compare_url("v0.2.0") not in output
 
 
