@@ -273,12 +273,15 @@ class PoetryPlugin(ApplicationPlugin):
                 # Parse again to raise the error instead of running the hook.
                 event.io.input.bind(event.command.definition)
 
-            poe = PoeCommand.get_poe(application, event.io, poe_config)
             definition = poe_config._project_config.options.poetry_hooks[hook]
             if isinstance(definition, str) and not definition.strip():
-                poe.io.print_warning(f"Skipping empty poetry hook {hook!r}")
+                # Use stderr to keep the output of the poetry command usable in scripts
+                event.io.write_error_line(
+                    f"<warning>Warning: Skipping empty poetry hook {hook!r}</warning>"
+                )
                 return
 
+            poe = PoeCommand.get_poe(application, event.io, poe_config)
             try:
                 args = _get_hook_args(
                     event.io,

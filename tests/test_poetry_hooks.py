@@ -283,7 +283,9 @@ def test_real_poetry_hook_failure_stops_command(run_poetry_2, hook, temp_pyproje
 
 
 @pytest.mark.slow
-def test_real_poetry_skips_empty_hooks_with_a_warning(run_poetry_2, temp_pyproject):
+@pytest.mark.parametrize("runner", ["run_poetry_1", "run_poetry_2"])
+def test_real_poetry_skips_empty_hooks_with_a_warning(request, runner, temp_pyproject):
+    run_poetry = request.getfixturevalue(runner)
     project = temp_pyproject("""
         [tool.poetry]
         name = "empty-hooks"
@@ -298,13 +300,15 @@ def test_real_poetry_skips_empty_hooks_with_a_warning(run_poetry_2, temp_pyproje
         pre_version = ""
         post_version = " "
     """)
-    result = run_poetry_2(["version"], cwd=project)
+    result = run_poetry(["version", "--short"], cwd=project)
     assert result.code == 0, result
-    assert result.stdout == (
-        "Warning: Skipping empty poetry hook 'pre_version'\n"
-        "empty-hooks 0.1.0\n"
-        "Warning: Skipping empty poetry hook 'post_version'\n"
-    )
+    assert result.stdout == "0.1.0\n"
+    assert "Warning: Skipping empty poetry hook 'pre_version'\n" in result.stderr
+    assert "Warning: Skipping empty poetry hook 'post_version'\n" in result.stderr
+
+    result = run_poetry(["version", "--quiet"], cwd=project)
+    assert result.code == 0, result
+    assert "Skipping empty" not in result.stdout + result.stderr
 
 
 @pytest.mark.slow
