@@ -395,6 +395,33 @@ def test_parallel_in_sequence_task(run_poe_subproc, delay_factor):
     )
 
 
+def test_parallel_prefix_stderr_is_opt_in(run_poe_subproc):
+    config = {
+        "tool": {
+            "poe": {
+                "tasks": {
+                    "noisy": {
+                        "parallel": ["one"],
+                        "prefix_stderr": True,
+                    },
+                    "one": {
+                        "shell": (
+                            "python -c \"import sys; "
+                            "sys.stdout.write('out\\n'); "
+                            "sys.stderr.write('err\\n')\""
+                        )
+                    },
+                }
+            }
+        }
+    }
+    result = run_poe_subproc("noisy", config=config)
+    assert result.code == 0
+    assert "one | out" in result.stdout
+    assert "one | err" in result.stdout
+    assert result.stderr == "" or "err" not in result.stderr
+
+
 @pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_customize_parallel_task_prefix(run_poe_subproc):
     result = run_poe_subproc(

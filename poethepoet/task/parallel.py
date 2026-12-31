@@ -113,6 +113,13 @@ class ParallelTask(PoeTask):
         the prefix_max length.
         """
 
+        prefix_stderr: bool = False
+        """
+        Also prefix each line of stderr from subtasks. Off by default, so stderr
+        stays attached to the terminal and is written immediately. When enabled,
+        stderr is line buffered and written to the same stream as prefixed stdout.
+        """
+
         def validate(self):
             """
             Validation rules that don't require any extra context go here.
@@ -264,6 +271,7 @@ class ParallelTask(PoeTask):
         if ignore_fail in (True, "return_zero"):
             task_state.ignore_failure()
 
+        context.prefix_stderr = self.spec.options.prefix_stderr
         with context.output_streaming(enabled=True) as streaming_enabled:
             if streaming_enabled:
                 task_state.stream_processes()
@@ -369,11 +377,25 @@ class ParallelTask(PoeTask):
                 self._format_output_lines(task_run.name, subtask_index, subproc),
                 name=f"format_output_lines:{task_run.name}",
             )
+            if self.spec.options.prefix_stderr and subproc.stderr is not None:
+                task_group.create_task(
+                    self._format_output_lines(
+                        task_run.name, subtask_index, subproc, stream="stderr"
+                    ),
+                    name=f"format_error_lines:{task_run.name}",
+                )
 
     async def _format_output_lines(
-        self, task_name: str, subtask_index: int, subproc: PoeProcess
+        self,
+        task_name: str,
+        subtask_index: int,
+        subproc: PoeProcess,
+        stream: Literal["stdout", "stderr"] = "stdout",
     ) -> None:
-        if not subproc.stdout:
+        if stream == "stderr":
+            if not subproc.stderr:
+                return
+        elif not subproc.stdout:
             return
 
         try:
@@ -406,7 +428,7 @@ class ParallelTask(PoeTask):
             buffered_lines: list[bytes] = []
             buffered_size = 0
             try:
-                async for line in self._iter_output_lines(subproc, task_name):
+                async for line in self._iter_output_lines(subproc, task_name, stream):
                     buffered_lines.append(line)
                     buffered_size += len(line)
                     if buffered_size >= BUFFERED_STDOUT_LIMIT:
@@ -418,17 +440,20 @@ class ParallelTask(PoeTask):
             return
 
         if prefix:
-            async for line in self._iter_output_lines(subproc, task_name):
+            async for line in self._iter_output_lines(subproc, task_name, stream):
                 write(prefix)
                 write(line)
                 flush()
         else:
-            async for line in self._iter_output_lines(subproc, task_name):
+            async for line in self._iter_output_lines(subproc, task_name, stream):
                 write(line)
                 flush()
 
     async def _iter_output_lines(
-        self, subproc: PoeProcess, subtask_name: str
+        self,
+        subproc: PoeProcess,
+        subtask_name: str,
+        stream: Literal["stdout", "stderr"] = "stdout",
     ) -> AsyncIterator[bytes]:
         """
         Yield subtask stdout one line at a time. A complete line is emitted whole; a
@@ -440,7 +465,8 @@ class ParallelTask(PoeTask):
         buffered_output = bytearray()
         cursor = 0
         wrapping_line = False
-        async for chunk in subproc.read_output(128 * 1024):
+        reader = subproc.read_stderr if stream == "stderr" else subproc.read_output
+        async for chunk in reader(128 * 1024):
             if cursor:
                 del buffered_output[:cursor]
                 cursor = 0

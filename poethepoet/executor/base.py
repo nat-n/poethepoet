@@ -90,7 +90,25 @@ class PoeProcess:
         Yield chunks of the subprocess's stdout until it closes, or until it goes
         quiet or reaches the deadline once the subprocess has exited.
         """
-        if (stdout := self._process.stdout) is None:
+        async for chunk in self._read_stream(self._process.stdout, chunk_size):
+            yield chunk
+
+    @property
+    def stderr(self) -> asyncio.StreamReader | None:
+        return self._process.stderr
+
+    async def read_stderr(self, chunk_size: int = 2**16) -> AsyncIterator[bytes]:
+        """
+        Yield chunks of the subprocess's stderr, with the same idle and deadline
+        limits as stdout.
+        """
+        async for chunk in self._read_stream(self._process.stderr, chunk_size):
+            yield chunk
+
+    async def _read_stream(
+        self, stream: asyncio.StreamReader | None, chunk_size: int
+    ) -> AsyncIterator[bytes]:
+        if stream is None:
             return
 
         loop = asyncio.get_running_loop()
@@ -100,7 +118,7 @@ class PoeProcess:
         try:
             while True:
                 # Only one read can be pending at a time, so it's kept across waits
-                read_task = read_task or asyncio.ensure_future(stdout.read(chunk_size))
+                read_task = read_task or asyncio.ensure_future(stream.read(chunk_size))
                 if deadline is None and exit_task.done():
                     deadline = loop.time() + OUTPUT_DEADLINE_S
 
@@ -514,6 +532,10 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                     popen_kwargs["stdout"] = capture_file
             else:
                 popen_kwargs["stdout"] = PIPE
+            if self.context.enable_output_streaming and getattr(
+                self.context, "prefix_stderr", False
+            ):
+                popen_kwargs["stderr"] = PIPE
 
             if "PYTHONIOENCODING" not in popen_kwargs["env"]:
                 popen_kwargs["env"]["PYTHONIOENCODING"] = "utf-8"

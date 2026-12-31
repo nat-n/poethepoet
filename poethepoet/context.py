@@ -27,6 +27,7 @@ class ContextProtocol(Protocol):
     exec_cache: dict[str, Any]
     ui: PoeUi | None
     enable_output_streaming: bool
+    prefix_stderr: bool
 
     def save_task_output(self, invocation: tuple[str, ...], captured_stdout: bytes): ...
 
@@ -60,6 +61,7 @@ class RunContext:
     poe_active: str | None
     multistage: bool = False  # FIXME: check if this is used anywhere!
     enable_output_streaming: bool = False
+    prefix_stderr: bool = False
 
     def __init__(
         self,
@@ -174,11 +176,13 @@ class RunContext:
             return
 
         outer_value = self.enable_output_streaming
+        outer_prefix_stderr = self.prefix_stderr
         self.enable_output_streaming = enabled
         try:
             yield True
         finally:
             self.enable_output_streaming = outer_value
+            self.prefix_stderr = outer_prefix_stderr
 
     def _get_dependency_values(
         self,
@@ -379,6 +383,7 @@ class InitializationContext:
     exec_cache: dict[str, Any]
     ui: PoeUi | None = None
     enable_output_streaming: bool = False
+    prefix_stderr: bool = False
 
     def __init__(self, config: PoeConfig):
         self._captured_stdout: dict[tuple[str, ...], str] = {}
