@@ -109,23 +109,6 @@ def test_absent_hook_is_noop_and_hook_names_do_not_leak(temp_pyproject, run_poe)
     assert run_poe("poetry_hooks.pre_build", cwd=project).code == 1
 
 
-def test_hook_runs_for_its_own_project_despite_project_dir_env_var(
-    temp_pyproject, run_poe, projects
-):
-    project = temp_pyproject("""
-        [tool.poe.poetry_hooks]
-        pre_publish = "check"
-        [tool.poe.tasks.check]
-        cmd = "poe_test_fail 0 3"
-    """)
-    result = run_poe(
-        cwd=project,
-        poetry_hook="pre_publish",
-        env={"POE_PROJECT_DIR": str(projects["example"])},
-    )
-    assert result.code == 3
-
-
 @pytest.mark.parametrize(
     ("hook_options", "expected"),
     [("", "included"), ('cwd = "elsewhere"', "elsewhere")],
@@ -400,3 +383,50 @@ def test_real_poetry_hook_for_poe_command_with_task_options(
     assert result.code == 0, result
     assert "hook was run\n" in result.stdout
     assert result.stdout.endswith("nat\n")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (["poe", "greet"], ["task in current", "hook in current"]),
+        (["version"], ["hook in current"]),
+    ],
+    ids=["poe_command", "poetry_command"],
+)
+def test_real_poetry_plugin_ignores_project_dir_env_var(
+    run_poetry_2, temp_pyproject, command, expected
+):
+    project = temp_pyproject("""
+        [tool.poetry]
+        name = "env-var-test"
+        version = "0.1.0"
+        description = ""
+        authors = []
+        [tool.poetry.dependencies]
+        python = ">=3.11"
+        [tool.poe]
+        executor = "simple"
+        env = {PROJECT = "current"}
+        [tool.poe.poetry_hooks]
+        post_poe_greet = "report"
+        post_version = "report"
+        [tool.poe.tasks.greet]
+        expr = "'task in ' + ${PROJECT}"
+        [tool.poe.tasks.report]
+        expr = "'hook in ' + ${PROJECT}"
+    """)
+    other_project = project / "other"
+    other_project.mkdir()
+    (other_project / "pyproject.toml").write_text("""
+        [tool.poe]
+        env = {PROJECT = "other"}
+        [tool.poe.tasks]
+        unrelated = "poe_test_echo unrelated"
+    """)
+    result = run_poetry_2(
+        command, cwd=project, env={"POE_PROJECT_DIR": str(other_project)}
+    )
+    assert result.code == 0, result
+    lines = result.stdout.splitlines()
+    assert [line for line in lines if line.startswith(("task", "hook"))] == expected

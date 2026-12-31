@@ -103,7 +103,11 @@ class PoeUi:
             dest="project_root",
             metavar="PATH",
             type=str,
-            default=os.environ.get("POE_PROJECT_DIR", None),
+            default=(
+                None
+                if "project_root" in self.suppress_args
+                else os.environ.get("POE_PROJECT_DIR")
+            ),
             help=maybe_suppress(
                 "project_root", "Specify where to find the pyproject.toml"
             ),

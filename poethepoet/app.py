@@ -67,7 +67,8 @@ class PoeThePoet:
 
     :param suppress_args:
         A sequence of identifiers for global arguments that should not be displayed in
-        the help message.
+        the help message. If this includes "project_root" then the POE_PROJECT_DIR
+        environment variable is also ignored.
     :type suppress_args: Sequence[str], optional
     """
 
@@ -181,12 +182,9 @@ class PoeThePoet:
         hook_args: Sequence[str] = (),
     ) -> int:
         should_display_help = hook is None and self.ui["help"] != Ellipsis
-        # A hook always belongs to the current project, whereas the project_root option
-        # may be set to another one via the environment
-        target_path = self.ui["project_root"] if hook is None else None
 
         try:
-            await self.config.load(target_path=target_path)
+            await self.config.load(target_path=self.ui["project_root"])
             self.io.configure(baseline=self.config.verbosity)
             self.config.validate_groups()
             for task_spec in self.task_specs.load_all():
