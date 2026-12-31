@@ -147,6 +147,60 @@ jobs:
             https://api.github.com/repos/nat-n/homebrew-poethepoet/actions/workflows/71211730/dispatches \
             -d '{"ref":"main", "inputs":{}}'
 
+  schemastore-branch:
+    name: Prepare SchemaStore PR
+    needs: [pypi-publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: 3.13
+
+      - name: Commit the new schema on top of SchemaStore
+        id: prepare
+        run: >-
+          python scripts/schemastore_pr.py prepare
+          --tag "$GITHUB_REF_NAME" --clone-dir "$RUNNER_TEMP/schemastore"
+
+      - uses: actions/setup-node@v7
+        if: steps.prepare.outputs.ready == 'true'
+        with:
+          node-version: 20
+
+      - name: Run SchemaStore's checks
+        if: steps.prepare.outputs.ready == 'true'
+        run: |
+          cd "$RUNNER_TEMP/schemastore"
+          npm ci --ignore-scripts
+          node ./cli.js check --schema-name=partial-poe.json
+          node ./cli.js check --schema-name=pyproject.json
+
+      # The deploy key is only exposed here, after npm dependencies have run
+      - name: Push the branch and link the PR
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          DEPLOY_KEY: ${{ secrets.SCHEMASTORE_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The SCHEMASTORE_DEPLOY_KEY secret is not set"
+            exit 1
+          fi
+          umask 077
+          key_file="$RUNNER_TEMP/deploy_key"
+          hosts_file="$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$DEPLOY_KEY" > "$key_file"
+          gh api meta --jq '.ssh_keys[] | "github.com \(.)"' > "$hosts_file"
+          export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts_file"
+          python scripts/schemastore_pr.py publish \
+            --tag "$GITHUB_REF_NAME" --clone-dir "$RUNNER_TEMP/schemastore"
+
   github-release:
     name: >-
       Sign the Python 🐍 distribution 📦 with Sigstore and upload them to GitHub Release
