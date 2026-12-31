@@ -28,8 +28,13 @@ SchemaStore problem block or undo a release.
 
 ## Design
 
-A new `schemastore-branch` job in `.github/workflows/ci.yml`, with `needs: [pypi-publish]`
-so that it only runs once a release is on PyPI. Nothing depends on it.
+A separate workflow, `.github/workflows/schemastore.yml`. A `schemastore-pr` job in
+`ci.yml` calls it, with `needs: [pypi-publish]` so that it only runs once a release is on
+PyPI, and it uses the same commit as that release. Nothing depends on it.
+
+The workflow can also be started by hand. From a release tag it is a dry run by default,
+or a real run to retry an update. From a branch it is always a dry run, so an unreleased
+schema can't be pushed. Dry runs don't use the deploy key.
 
 The logic lives in a stdlib-only `scripts/schemastore_pr.py` with a `--dry-run` flag, so
 it can be tried locally and the workflow stays thin.
@@ -82,8 +87,8 @@ and this design should be reconsidered.
 
 - Use one fixed branch instead of one per release.
 - Commit as `github-actions[bot]`. The PR itself is opened by the maintainer.
-- No manual trigger. Re-running the release's job covers retries.
 
 ## Decided by the maintainer
 
 - The link goes in the workflow summary rather than an issue, which would be noisier.
+- A separate workflow that CI calls, so that it is easier to test.

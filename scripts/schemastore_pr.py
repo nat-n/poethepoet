@@ -1,7 +1,7 @@
 """
 Prepare an update of SchemaStore's copy of partial-poe.json after a release.
 
-Used by the schemastore-branch job in .github/workflows/ci.yml
+Used by .github/workflows/schemastore.yml
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ def publish(tag: str, clone_dir: Path, *, dry_run: bool = False) -> None:
     Push the prepared commit to the fork, and link to where the PR can be opened
     """
     if dry_run:
-        print(f"Dry run: not pushing to {FORK_URL}")
+        write_summary("Dry run: nothing was pushed. A real run would show this:\n")
     else:
         # Replace whatever an earlier release left on the branch
         _git(

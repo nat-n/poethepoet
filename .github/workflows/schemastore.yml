@@ -1,0 +1,87 @@
+name: Update SchemaStore
+
+# Called by the CI workflow after a release. It can also be run by hand: from a release
+# tag to retry an update, or from any branch as a dry run.
+on:
+  workflow_call:
+    secrets:
+      SCHEMASTORE_DEPLOY_KEY:
+        description: Deploy key with write access to the nat-n/schemastore fork
+        required: true
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate without pushing (always the case when run from a branch)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  # Branches have no release version, so dry runs from them use a placeholder
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+
+jobs:
+  prepare-pr:
+    name: Prepare SchemaStore PR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: 3.13
+
+      - name: Commit the new schema on top of SchemaStore
+        id: prepare
+        run: >-
+          python scripts/schemastore_pr.py prepare
+          --tag "$RELEASE_TAG" --clone-dir "$RUNNER_TEMP/schemastore"
+
+      - uses: actions/setup-node@v7
+        if: steps.prepare.outputs.ready == 'true'
+        with:
+          node-version: 20
+
+      - name: Run SchemaStore's checks
+        if: steps.prepare.outputs.ready == 'true'
+        run: |
+          cd "$RUNNER_TEMP/schemastore"
+          npm ci --ignore-scripts
+          node ./cli.js check --schema-name=partial-poe.json
+          node ./cli.js check --schema-name=pyproject.json
+
+      - name: Preview the PR link
+        if: >-
+          steps.prepare.outputs.ready == 'true'
+          && (github.ref_type != 'tag' || inputs.dry_run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/schemastore_pr.py publish --dry-run
+          --tag "$RELEASE_TAG" --clone-dir "$RUNNER_TEMP/schemastore"
+
+      # The deploy key is only exposed here, after npm dependencies have run
+      - name: Push the branch and link the PR
+        if: >-
+          steps.prepare.outputs.ready == 'true'
+          && github.ref_type == 'tag' && !inputs.dry_run
+        env:
+          DEPLOY_KEY: ${{ secrets.SCHEMASTORE_DEPLOY_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The SCHEMASTORE_DEPLOY_KEY secret is not set"
+            exit 1
+          fi
+          umask 077
+          key_file="$RUNNER_TEMP/deploy_key"
+          hosts_file="$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$DEPLOY_KEY" > "$key_file"
+          gh api meta --jq '.ssh_keys[] | "github.com \(.)"' > "$hosts_file"
+          export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts_file"
+          python scripts/schemastore_pr.py publish \
+            --tag "$RELEASE_TAG" --clone-dir "$RUNNER_TEMP/schemastore"

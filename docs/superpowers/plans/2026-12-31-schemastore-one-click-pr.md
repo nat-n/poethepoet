@@ -277,6 +277,9 @@ git commit -m "feat: push schemastore branch and link a prefilled PR"
 
 ### Task 4: The release job
 
+> **Changed after implementation:** the steps below now live in
+> `.github/workflows/schemastore.yml`, called from `ci.yml`. See the spec.
+
 **Files:**
 - Modify: `.github/workflows/ci.yml` (add after `homebrew-publish`)
 

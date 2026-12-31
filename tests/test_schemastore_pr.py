@@ -269,12 +269,14 @@ def test_publish_replaces_older_branch(
 
 
 def test_publish_dry_run_does_not_push(
-    schemastore_pr, upstream, source_schema, fork, tmp_path, capsys
+    schemastore_pr, upstream, source_schema, fork, tmp_path, monkeypatch
 ):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary := tmp_path / "summary"))
     clone_dir = str(tmp_path / "clone")
     schemastore_pr.main(["prepare", "--tag", "v0.2.0", "--clone-dir", clone_dir])
     schemastore_pr.main(
         ["publish", "--tag", "v0.2.0", "--clone-dir", clone_dir, "--dry-run"]
     )
     assert git(fork, "branch", "--list") == ""
-    assert schemastore_pr.compare_url("v0.2.0") in capsys.readouterr().out
+    assert summary.read_text().startswith("Dry run: nothing was pushed.")
+    assert schemastore_pr.compare_url("v0.2.0") in summary.read_text()
