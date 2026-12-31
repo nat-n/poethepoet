@@ -263,8 +263,25 @@ def _validate_nodes_and_get_names(
             )
 
     elif isinstance(node, ast.Lambda):
+        # parameter defaults are evaluated outside of the lambda
+        for default_node in (*node.args.defaults, *node.args.kw_defaults):
+            if default_node:
+                yield from _validate_nodes_and_get_names(
+                    default_node, source, ignore_names=ignore_names
+                )
+
         # ignore lambda arguments
-        lambda_args = {a.arg for a in node.args.args} | set(ignore_names)
+        lambda_args = {
+            arg_node.arg
+            for arg_node in (
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+                node.args.vararg,
+                node.args.kwarg,
+            )
+            if arg_node
+        } | set(ignore_names)
         yield from _validate_nodes_and_get_names(
             node.body, source, ignore_names=lambda_args
         )
@@ -282,6 +299,9 @@ def _validate_nodes_and_get_names(
         if isinstance(node, ast.DictComp):
             yield from _validate_nodes_and_get_names(
                 node.key, source, ignore_names=comp_vars
+            )
+            yield from _validate_nodes_and_get_names(
+                node.value, source, ignore_names=comp_vars
             )
         else:
             yield from _validate_nodes_and_get_names(
