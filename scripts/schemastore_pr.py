@@ -28,7 +28,7 @@ UPSTREAM_URL = f"https://github.com/{UPSTREAM_REPO}.git"
 UPSTREAM_SCHEMA = "src/schemas/json/partial-poe.json"
 BASE_BRANCH = "master"
 FORK_OWNER = "nat-n"
-FORK_URL = f"git@github.com:{FORK_OWNER}/schemastore.git"
+FORK_URL = f"https://github.com/{FORK_OWNER}/schemastore.git"
 FORK_BRANCH = "update-partial-poe"
 SCHEMA_SOURCE = Path(__file__).parent.parent / "docs" / "_static" / "partial-poe.json"
 

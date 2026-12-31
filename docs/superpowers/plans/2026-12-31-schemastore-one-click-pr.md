@@ -35,6 +35,9 @@
 
 ### Task 1: Prove the deploy key can push
 
+> **Superseded:** the job uses a fine-grained token, stored as `PUSH_TO_SCHEMASTORE_FORK`,
+> instead of a deploy key. See the spec.
+
 This is a gate. If the push is rejected, stop and go back to the maintainer.
 
 **Files:** none.

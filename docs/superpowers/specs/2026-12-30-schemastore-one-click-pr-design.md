@@ -23,7 +23,7 @@ SchemaStore problem block or undo a release.
 | Approach | Trade-off |
 |---|---|
 | Fully automatic PR | Nothing to click, but needs a classic PAT that can write to all the maintainer's public repos |
-| **One-click PR (picked)** | One click per release. The only stored credential is a key for the SchemaStore fork |
+| **One-click PR (picked)** | One click per release. The only stored credential is a token for the SchemaStore fork |
 | Local poe task | No stored credential, but still relies on remembering to run it |
 
 ## Design
@@ -34,7 +34,7 @@ PyPI, and it uses the same commit as that release. Nothing depends on it.
 
 The workflow can also be started by hand. From a release tag it is a dry run by default,
 or a real run to retry an update. From a branch it is always a dry run, so an unreleased
-schema can't be pushed. Dry runs don't use the deploy key.
+schema can't be pushed. Dry runs don't use the token.
 
 The logic lives in a stdlib-only `scripts/schemastore_pr.py` with a `--dry-run` flag, so
 it can be tried locally and the workflow stays thin.
@@ -59,29 +59,27 @@ earlier ones, and its body links to the release and the source file at that tag.
 
 ### Credentials
 
-- `SCHEMASTORE_DEPLOY_KEY`: the private half of a deploy key with write access to
-  `nat-n/schemastore` only. It doesn't expire. Only the push step can see it, so
-  SchemaStore's npm dependencies never run with it in their environment.
-- The built-in `GITHUB_TOKEN`, read-only, to look up an existing open PR.
+- `PUSH_TO_SCHEMASTORE_FORK`: a fine-grained token that can only write to
+  `nat-n/schemastore`, with the Contents and Workflows permissions. Only the push step can
+  see it, so SchemaStore's npm dependencies never run with it in their environment.
+- The built-in `GITHUB_TOKEN`, read-only, for dry runs to look up an existing open PR.
 
 ### Failures
 
 A failed job marks the run red but leaves the release alone. It can be re-run from the
-Actions page for 30 days. A missing key fails with a message that names the secret.
+Actions page for 30 days. A missing token fails with a message that names the secret.
 
 ## Setup (maintainer, once)
 
-1. Generate an SSH key pair.
-2. Add the public key to `nat-n/schemastore` as a deploy key with write access.
-3. Add the private key to `nat-n/poethepoet` as the `SCHEMASTORE_DEPLOY_KEY` secret.
+1. Create a fine-grained token limited to `nat-n/schemastore`, with write access to
+   Contents and Workflows.
+2. Add it to `nat-n/poethepoet` as the `PUSH_TO_SCHEMASTORE_FORK` repository secret.
 
-## To test first
+## To test before relying on it
 
-GitHub's docs don't say whether a deploy key may push commits containing workflow file
-changes, which SchemaStore's `master` has relative to the fork. Before building the rest,
-push SchemaStore's `master` to a test branch on the fork using the key. If that is
-rejected, the fork has to be synced by hand (the "Sync fork" button) before each release,
-and this design should be reconsidered.
+SchemaStore's `master` often has workflow file changes that the fork doesn't, and pushing
+those needs the Workflows permission. Check that the token can push SchemaStore's `master`
+to a test branch on the fork while the fork is behind.
 
 ## Calls made here, open to correction
 
@@ -92,3 +90,5 @@ and this design should be reconsidered.
 
 - The link goes in the workflow summary rather than an issue, which would be noisier.
 - A separate workflow that CI calls, so that it is easier to test.
+- A fine-grained token instead of a deploy key, because it has an explicit permission
+  for pushing workflow file changes.

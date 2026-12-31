@@ -154,7 +154,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/schemastore.yml
     secrets:
-      SCHEMASTORE_DEPLOY_KEY: ${{ secrets.SCHEMASTORE_DEPLOY_KEY }}
+      PUSH_TO_SCHEMASTORE_FORK: ${{ secrets.PUSH_TO_SCHEMASTORE_FORK }}
 
   github-release:
     name: >-

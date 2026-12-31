@@ -5,8 +5,8 @@ name: Update SchemaStore
 on:
   workflow_call:
     secrets:
-      SCHEMASTORE_DEPLOY_KEY:
-        description: Deploy key with write access to the nat-n/schemastore fork
+      PUSH_TO_SCHEMASTORE_FORK:
+        description: Fine-grained token that can only write to nat-n/schemastore
         required: true
   workflow_dispatch:
     inputs:
@@ -64,24 +64,18 @@ jobs:
           python scripts/schemastore_pr.py publish --dry-run
           --tag "$RELEASE_TAG" --clone-dir "$RUNNER_TEMP/schemastore"
 
-      # The deploy key is only exposed here, after npm dependencies have run
+      # The token is only exposed here, after npm dependencies have run
       - name: Push the branch and link the PR
         if: >-
           steps.prepare.outputs.ready == 'true'
           && github.ref_type == 'tag' && !inputs.dry_run
         env:
-          DEPLOY_KEY: ${{ secrets.SCHEMASTORE_DEPLOY_KEY }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PUSH_TO_SCHEMASTORE_FORK }}
         run: |
-          if [ -z "$DEPLOY_KEY" ]; then
-            echo "::error::The SCHEMASTORE_DEPLOY_KEY secret is not set"
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The PUSH_TO_SCHEMASTORE_FORK secret is not set"
             exit 1
           fi
-          umask 077
-          key_file="$RUNNER_TEMP/deploy_key"
-          hosts_file="$RUNNER_TEMP/known_hosts"
-          printf '%s\n' "$DEPLOY_KEY" > "$key_file"
-          gh api meta --jq '.ssh_keys[] | "github.com \(.)"' > "$hosts_file"
-          export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o UserKnownHostsFile=$hosts_file"
+          gh auth setup-git
           python scripts/schemastore_pr.py publish \
             --tag "$RELEASE_TAG" --clone-dir "$RUNNER_TEMP/schemastore"
