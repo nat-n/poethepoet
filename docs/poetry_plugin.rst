@@ -135,10 +135,8 @@ Combined groups or extras are split like poetry does, so :sh:`--with test,docs` 
 two values. Positional arguments match by their poetry argument name; omitted
 positionals must come last, and values starting with ``-`` are rejected.
 
-The target inherits typed values. Declaring the same argument on the target
-overrides the inherited value with its own parsed value or default. Values aren't
-automatically appended to its command line. Use argument options and ref
-interpolation to transform them, for example
+The referenced task can use these arguments as variables, like in the example above.
+If it declares the same arguments itself, then pass them on explicitly, for example
 :toml:`ref = "prepare ${skip_root:+--skip-root}"`.
 
 .. note::
