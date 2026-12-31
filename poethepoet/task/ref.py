@@ -244,8 +244,19 @@ class RefTask(PoeTask):
                 try:
                     await dep_task.wait(suppress_errors=False)
                 except PoeException as error:
-                    # Raise an error that ignore_fail applies to
-                    raise ExecutionError(*error.args) from error.__cause__
+                    # Raise an error with the same details that ignore_fail applies to
+                    message = error.msg
+                    if (
+                        isinstance(error, ConfigValidationError)
+                        and error.context
+                        and error.task_name
+                    ):
+                        message = (
+                            f"{error.context} in task {error.task_name!r}: {message}"
+                        )
+                    execution_error = ExecutionError(message)
+                    execution_error.cause = error.cause
+                    raise execution_error from error.__cause__
                 if dep_task.has_failure:
                     raise ExecutionError(
                         f"Task graph aborted after failed task {stage_task.name!r}"

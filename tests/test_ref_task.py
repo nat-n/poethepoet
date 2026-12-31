@@ -447,6 +447,44 @@ def test_ignore_fail_covers_any_error_from_a_dep_of_the_target(temp_pyproject, r
         assert result.stdout == stdout
 
 
+@pytest.mark.parametrize(
+    ("dep", "expected_error"),
+    [
+        (
+            "bad_default",
+            "Error: Invalid default for argument 'flag' in task 'target': "
+            "Cannot interpret 'maybe' as a boolean",
+        ),
+        ("bad_syntax", "near line 1, position "),
+    ],
+)
+def test_error_from_a_dep_of_the_target_keeps_its_details(
+    temp_pyproject, run_poe, dep, expected_error
+):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.target]
+        cmd = "poe_test_echo target"
+        args = [{{ name = "flag", type = "boolean", default = "${{FLAG}}" }}]
+
+        [tool.poe.tasks.bad_default]
+        ref = "target"
+
+        [tool.poe.tasks.bad_syntax]
+        cmd = "poe_test_echo ${{1}}"
+
+        [tool.poe.tasks.main]
+        cmd = "poe_test_echo main"
+        deps = ["{dep}"]
+
+        [tool.poe.tasks.r]
+        ref = "main"
+        """)
+    result = run_poe("r", cwd=project_path, env={"FLAG": "maybe"})
+    assert result.code == 1
+    assert expected_error in result.capture
+    assert result.stdout == ""
+
+
 @pytest.mark.parametrize("executor", ['"simple"', "{}"], ids=["string", "empty_table"])
 def test_ref_rejects_executor(temp_pyproject, run_poe, executor):
     """
