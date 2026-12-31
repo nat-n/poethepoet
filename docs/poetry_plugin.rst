@@ -141,7 +141,7 @@ If it declares the same arguments itself, then pass them on explicitly, for exam
 
 .. note::
   Hook tables require version 0.50.0 or later of both the poetry plugin and the
-  standalone poe CLI, if you use it.
+  standalone poe CLI.
 
 Known limitations
 -----------------
