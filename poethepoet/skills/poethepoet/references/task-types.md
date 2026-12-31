@@ -245,6 +245,42 @@ args = [{ name = "_target", positional = true, default = "" }]
 
 ---
 
+## Poetry command hooks
+
+With Poe installed as a Poetry plugin, configure `pre_<command>` or
+`post_<command>` hooks under `tool.poe.poetry_hooks`. A string names the task to run:
+
+```toml
+[tool.poe.poetry_hooks]
+pre_build = "compile-assets"         # package up to date assets in every build
+post_install = "install-git-hooks"   # set up git hooks for new contributors
+
+[tool.poe.tasks]
+compile-assets = "npm run build"
+install-git-hooks = "pre-commit install"
+```
+
+Use a table to set normal ref options, including `args`, `env`, and `deps`:
+
+```toml
+[tool.poe.poetry_hooks.post_install]
+ref = "_report-install"
+args = [{ name = "extras", multiple = true }]
+
+[tool.poe.tasks._report-install]
+expr = "extras"
+```
+
+Here, `poetry install -E docs` or `poetry install --extras docs` gives the
+expression `extras = ["docs"]`.
+
+Declare `args` on the **hook** to select matching Poetry options. Only explicitly
+supplied values are forwarded; omitted values use hook defaults, not Poetry's.
+Without `args`, nothing is forwarded. Use `options` to map a different name,
+`multiple` for lists, and `type = "boolean"` for flags.
+
+---
+
 ## switch — Conditional Execution
 
 Runs different sub-tasks based on a control value. The control task runs first; its output selects the branch.

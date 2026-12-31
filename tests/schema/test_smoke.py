@@ -16,6 +16,33 @@ def test_package_imports() -> None:
     assert callable(build_schema)
 
 
+def test_schema_accepts_poetry_hook_strings_and_ref_options():
+    """
+    Hook tables share ref options, including argument and dependency definitions.
+    """
+    from jsonschema import Draft7Validator
+
+    Draft7Validator(build_schema()).validate(
+        {
+            "poetry_hooks": {
+                "pre_build": "report --fixed=value",
+                "before_build": "report",
+                "pre_other_plugin_command": "report",
+                "post_install": {
+                    "ref": "report",
+                    "args": [{"name": "extras", "multiple": True}],
+                    "deps": ["prepare"],
+                    "uses": {"VALUE": "prepare"},
+                    "uses_env": ["prepare"],
+                    "env": {"STAGE": "install"},
+                    "ignore_fail": True,
+                },
+            },
+            "tasks": {"report": "echo report", "prepare": "echo prepared"},
+        }
+    )
+
+
 def test_package_submodules_importable() -> None:
     # These are the submodules subsequent tasks will populate.
     import poethepoet.schema.context

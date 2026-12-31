@@ -11,7 +11,7 @@ from .exceptions import ExecutionError, PoeException
 from .helpers.eventloop import run_async
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping, Sequence
+    from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
 
     from .config import PoeConfig
     from .context import RunContext
@@ -128,13 +128,10 @@ class PoeThePoet:
         self._poetry_env_path = poetry_env_path
         self._env = env if env is not None else os.environ
 
-    def __call__(self, cli_args: Sequence[str], internal: bool = False) -> int:
+    def __call__(self, cli_args: Sequence[str]) -> int:
         """
         :param cli_args:
             A sequence of command line arguments to pass to poe (i.e. sys.argv[1:])
-        :param internal:
-            Indicates that this is an internal call to run poe, e.g. from a
-            plugin hook.
         """
 
         self.ui.parse_args(cli_args)
@@ -143,8 +140,27 @@ class PoeThePoet:
             self.ui.print_version()
             return 0
 
+        return self._invoke(self._call())
+
+    def run_poetry_hook(self, name: str, args: Sequence[str] = ()) -> int:
+        """
+        Run a configured Poetry hook with arguments for its ref task.
+
+        Arguments use Poe syntax, not Poetry's command line syntax. An absent hook
+        returns zero. Hooks are not registered as callable task names.
+        """
+        # Initialize CLI defaults used by execution and error reporting. Hook
+        # arguments go directly to the ref task, not through the CLI parser. Setting -C
+        # stops POE_PROJECT_DIR from selecting another project.
+        self.ui.parse_args(("-C", str(self.config.project_dir)))
+        return self._invoke(self._call(hook=name, hook_args=args))
+
+    def _invoke(self, operation: Coroutine[Any, Any, int]) -> int:
+        """
+        Share cancellation and broken-pipe handling across application entry points.
+        """
         try:
-            return run_async(self._call(internal))
+            return run_async(operation)
         except asyncio.CancelledError:
             return 1
         except OSError as error:
@@ -155,8 +171,13 @@ class PoeThePoet:
             _discard_stdout()
             return SIGPIPE_EXIT_STATUS
 
-    async def _call(self, internal: bool = False) -> int:
-        should_display_help = self.ui["help"] != Ellipsis
+    async def _call(
+        self,
+        *,
+        hook: str | None = None,
+        hook_args: Sequence[str] = (),
+    ) -> int:
+        should_display_help = hook is None and self.ui["help"] != Ellipsis
 
         try:
             await self.config.load(target_path=self.ui["project_root"])
@@ -164,6 +185,11 @@ class PoeThePoet:
             self.config.validate_groups()
             for task_spec in self.task_specs.load_all():
                 task_spec.validate(self.config, self.task_specs)
+            hook_spec = (
+                self.task_specs.get_poetry_hook(hook) if hook is not None else None
+            )
+            if hook_spec is not None:
+                hook_spec.validate(self.config, self.task_specs)
         except PoeException as error:
             if should_display_help:
                 return self._display_help(config_is_valid=False)
@@ -173,7 +199,21 @@ class PoeThePoet:
         if should_display_help:
             return self._display_help()
 
-        task = self.resolve_task(internal)
+        task: PoeTask | None
+        if hook is not None:
+            if hook_spec is None:
+                return 0
+
+            import shlex
+
+            # Run the target from the same directory as if it was called directly, which
+            # for an included task may not be the project directory
+            target_spec = self.task_specs.get(shlex.split(hook_spec.content)[0])
+            task = self._create_task(
+                hook_spec, (hook_spec.name, *hook_args), cwd=target_spec.source.cwd
+            )
+        else:
+            task = self.resolve_task()
         if not task:
             return 1
 
@@ -196,10 +236,7 @@ class PoeThePoet:
             self._task_specs = TaskSpecFactory(self.config)
         return self._task_specs
 
-    def resolve_task(self, allow_hidden: bool = False) -> PoeTask | None:
-        from .io import PoeIO
-        from .task.base import TaskContext
-
+    def resolve_task(self) -> PoeTask | None:
         task = tuple(self.ui["task"])
         if not task:
             try:
@@ -213,7 +250,7 @@ class PoeThePoet:
             self.print_help(error=PoeException(f"Unrecognized task {task_name!r}"))
             return None
 
-        if task_name.startswith("_") and not allow_hidden:
+        if task_name.startswith("_"):
             self.print_help(
                 error=PoeException(
                     "Tasks prefixed with `_` cannot be executed directly"
@@ -221,10 +258,25 @@ class PoeThePoet:
             )
             return None
 
-        task_spec = self.task_specs.get(task_name)
+        return self._create_task(self.task_specs.get(task_name), task)
+
+    def _create_task(
+        self,
+        task_spec: PoeTask.TaskSpec,
+        invocation: tuple[str, ...],
+        cwd: Path | None = None,
+    ) -> PoeTask:
+        """
+        Create a root task with its source configuration and output settings.
+
+        The task runs from the directory of its source config unless given a cwd.
+        """
+        from .io import PoeIO
+        from .task.base import TaskContext
+
         task_context = TaskContext(
             config=self.config,
-            cwd=str(task_spec.source.cwd),
+            cwd=str(cwd or task_spec.source.cwd),
             specs=self.task_specs,
             ui=self.ui,
             io=PoeIO(
@@ -234,7 +286,7 @@ class PoeThePoet:
                 ),
             ),
         )
-        return task_spec.create_task(invocation=task, ctx=task_context)
+        return task_spec.create_task(invocation=invocation, ctx=task_context)
 
     async def _run_task(
         self,

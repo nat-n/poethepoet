@@ -412,13 +412,23 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                     f"'{self.working_dir}'"
                 )
             raise
-        except OSError as error:
-            if error.filename == cmd[0]:
-                # e.g. the file isn't executable or has no shebang
-                raise ExecutionError(
-                    f"executable {cmd[0]!r} could not be run: {error.strerror}"
-                ) from None
+        except BrokenPipeError:
             raise
+        except (OSError, ValueError) as error:
+            reason = getattr(error, "strerror", None) or error
+            # The filename may be a string or a Path
+            if self.working_dir and str(getattr(error, "filename", None)) == str(
+                self.working_dir
+            ):
+                raise ExecutionError(
+                    f"Working directory {self.working_dir} could not be entered: "
+                    f"{reason}"
+                ) from None
+            # e.g. the file isn't executable or has no shebang, or an argument contains
+            # a null byte
+            raise ExecutionError(
+                f"executable {cmd[0]!r} could not be run: {reason}"
+            ) from None
 
     async def _handle_file_not_found(
         self, cmd: Sequence[str], error: FileNotFoundError

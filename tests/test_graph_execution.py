@@ -241,6 +241,34 @@ def test_uses_env_unparseable_output_reports_clean_error(run_poe):
     assert result.stdout == ""
 
 
+@pytest.mark.parametrize("io_encoding", ["", "ascii", "utf-8:strict"])
+def test_uses_undecodable_output_reports_clean_error(
+    temp_pyproject, run_poe, io_encoding
+):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.binary]
+        shell = "import sys; sys.stdout.buffer.write(bytes([255, 254]))"
+        interpreter = "python"
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo ${VALUE}"
+        uses = { VALUE = "binary" }
+
+        [tool.poe.tasks.r]
+        ref = "consumer"
+        """)
+    for task_name in ("consumer", "r"):
+        result = run_poe(
+            task_name, cwd=project_path, env={"PYTHONIOENCODING": io_encoding}
+        )
+        assert result.code == 1
+        assert result.capture.endswith(
+            "Error: Output of task 'binary' could not be decoded as UTF-8 text "
+            "(invalid start byte at byte 0)\n"
+        )
+        assert result.stdout == ""
+
+
 def test_uses_env_dry_run(run_poe):
     """In a dry run uses_env dependencies are reported as unresolved"""
     result = run_poe("-d", "uses_env_basic", project="graphs")

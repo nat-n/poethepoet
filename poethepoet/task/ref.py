@@ -3,7 +3,7 @@ from __future__ import annotations
 import shlex
 from typing import TYPE_CHECKING, Any
 
-from ..exceptions import ConfigValidationError, ExecutionError
+from ..exceptions import ConfigValidationError, ExecutionError, PoeException
 from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
@@ -153,11 +153,15 @@ class RefTask(PoeTask):
 
         extra_args = self._parse_and_register_args(env)
 
-        expanded_content = env.fill_template(self._parse_content())
-        invocation_tokens = tuple(
-            env.fill_template(token)
-            for token in self._split_invocation(expanded_content)
-        )
+        from ..helpers.parse.core import ParseError
+
+        try:
+            expanded_content = env.fill_template(self._parse_content())
+        except ParseError as error:
+            raise PoeException(
+                f"Couldn't parse content of task {self.name!r}", error
+            ) from None
+        invocation_tokens = self._split_invocation(expanded_content)
         if self._content_uses_extra_args():
             ref_invocation = invocation_tokens
         else:
@@ -237,7 +241,22 @@ class RefTask(PoeTask):
 
                 dep_task = await stage_task.run(context=context)
                 await task_state.add_child(dep_task)
-                await dep_task.wait()
+                try:
+                    await dep_task.wait(suppress_errors=False)
+                except PoeException as error:
+                    # Raise an error with the same details that ignore_fail applies to
+                    message = error.msg
+                    if (
+                        isinstance(error, ConfigValidationError)
+                        and error.context
+                        and error.task_name
+                    ):
+                        message = (
+                            f"{error.context} in task {error.task_name!r}: {message}"
+                        )
+                    execution_error = ExecutionError(message)
+                    execution_error.cause = error.cause
+                    raise execution_error from error.__cause__
                 if dep_task.has_failure:
                     raise ExecutionError(
                         f"Task graph aborted after failed task {stage_task.name!r}"

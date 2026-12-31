@@ -1168,6 +1168,15 @@
       "required": ["parallel"],
       "type": "object"
     },
+    "poetry_hooks": {
+      "additionalProperties": {
+        "anyOf": [
+          { "pattern": "\\S", "type": "string" },
+          { "$ref": "#/definitions/ref_task" }
+        ]
+      },
+      "type": "object"
+    },
     "ref_task": {
       "additionalProperties": false,
       "properties": {
@@ -2389,9 +2398,8 @@
       "type": "string"
     },
     "poetry_hooks": {
-      "additionalProperties": { "type": "string" },
-      "description": "Register tasks to run automatically before or after other poetry CLI\ncommands.",
-      "type": "object"
+      "$ref": "#/definitions/poetry_hooks",
+      "description": "Register ref tasks to run before or after Poetry commands. Values may be\nreference strings or tables with ref task options, including args."
     },
     "shell_interpreter": {
       "anyOf": [

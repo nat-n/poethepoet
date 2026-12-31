@@ -27,7 +27,7 @@ The following options can be set for all tasks in a project directly under ``[to
 **poetry_command** : ``str`` :ref:`📖<Configuring the plugin>`
   Change the name of the task poe registers with poetry when used as a plugin.
 
-**poetry_hooks** : ``dict[str, str]`` :ref:`📖<Hooking into poetry commands>`
+**poetry_hooks** : ``dict[str, str | dict]`` :ref:`📖<Hooking into poetry commands>`
   Register tasks to run automatically before or after other poetry CLI commands.
 
 **verbosity** : ``int`` :ref:`📖<Default command verbosity>`

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from .config.primitives import ExecutorConfig
@@ -448,12 +448,19 @@ class TaskOutputCache:
         """
         try:
             self._captured_stdout[invocation] = captured_stdout.decode()
-        except UnicodeDecodeError:
+        except UnicodeDecodeError as error:
             # Attempt to recover in case a specific encoding is configured
             if io_encoding := os.environ.get("PYTHONIOENCODING"):
-                self._captured_stdout[invocation] = captured_stdout.decode(io_encoding)
-            else:
-                raise
+                with suppress(UnicodeDecodeError, LookupError):
+                    self._captured_stdout[invocation] = captured_stdout.decode(
+                        io_encoding
+                    )
+                    return
+            # Not chained, since the error's repr includes the output
+            raise ExecutionError(
+                f"Output of task {invocation[0]!r} could not be decoded as UTF-8 text "
+                f"({error.reason} at byte {error.start})"
+            ) from None
 
     def has_task_output(self, invocation: tuple[str, ...]) -> bool:
         """

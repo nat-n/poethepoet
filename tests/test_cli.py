@@ -175,6 +175,23 @@ def test_documentation_of_single_task_with_help_and_args(run_poe):
     )
 
 
+def test_percent_sign_in_arg_help(run_poe, temp_pyproject):
+    """
+    Since python 3.14 argparse rejects help text that isn't a valid format string
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.coverage]
+        cmd = "poe_test_echo ${minimum}"
+        args = [{ name = "minimum", help = "Minimum coverage in %" }]
+        """)
+    result = run_poe("coverage", "--minimum=90", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "90\n"
+
+    result = run_poe("--help", "coverage", cwd=project_path)
+    assert "  --minimum           Minimum coverage in %\n" in result.capture
+
+
 def test_documentation_of_unknown_single_task(run_poe):
     result = run_poe("--help", "not_a_task")
     assert result.code == 1, "Expected non-zero result"

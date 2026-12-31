@@ -84,8 +84,7 @@ command by declaring the ``poetry_hooks`` global option like so:
 
 In this example the ``prep-assets`` task will be run as the first step when calling
 :sh:`poetry build` with an argument passed as if the task were being called via the
-poe CLI. We've also configured the ``archive-build`` task to be run after every
-successful build.
+poe CLI. We've also configured the ``archive-build`` task to be run after every build.
 
 If a task fails when running as a hook, then the poetry command will exit with an error.
 If it is a *pre* hook then this will cause the actual poetry command not to execute.
@@ -102,6 +101,47 @@ Namespaced commands like :bash:`poetry env info` can be specified with underscor
   post_env_info = "info"
 
 All poetry commands are supported in principle.
+
+Hooks are :doc:`ref tasks <tasks/task_types/ref>`. Strings are shorthand refs;
+use a table to set task options such as :toml:`env`, :toml:`deps`, or :toml:`args`.
+
+Passing poetry arguments to a hook
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Declare :toml:`args` on the hook to select arguments from the poetry command:
+
+.. code-block:: toml
+
+  [tool.poe.poetry_hooks.post_install]
+  ref = "_report-install"
+  args = [
+    { name = "extras", multiple = true },
+    { name = "skip_root", options = ["--no-root"], type = "boolean" }
+  ]
+
+  [tool.poe.tasks._report-install]
+  expr = "{'extras': extras, 'skip_root': skip_root}"
+
+Running :sh:`poetry install -E docs -E tests --no-root` gives the expression
+``extras = ["docs", "tests"]`` and ``skip_root = True``. Only declared arguments
+explicitly supplied to poetry are forwarded. Omitted arguments use the hook's
+defaults, not poetry's. Hooks without :toml:`args` receive no poetry arguments.
+
+Options match by :sh:`--<name>`, or by :toml:`options` when set, preferring long
+options. Poetry aliases such as :sh:`-E` and :sh:`--extras` are equivalent.
+
+See :doc:`the args guide <guides/args_guide>` for general guidance on declaring args.
+Combined groups or extras are split like poetry does, so :sh:`--with test,docs` gives
+two values. Positional arguments match by their poetry argument name; omitted
+positionals must come last, and values starting with ``-`` are rejected.
+
+The referenced task can use these arguments as variables, like in the example above.
+If it declares the same arguments itself, then pass them on explicitly, for example
+:toml:`ref = "prepare ${skip_root:+--skip-root}"`.
+
+.. note::
+  Hook tables require version 0.50.0 or later of both the poetry plugin and the
+  standalone poe CLI.
 
 Known limitations
 -----------------

@@ -124,8 +124,26 @@ class TaskSpecFactory:
     def load_all(self):
         for task_name in self.config.get_tasks().keys():
             self.load(task_name)
-
         return self
+
+    def get_poetry_hook(self, name: str) -> PoeTask.TaskSpec | None:
+        """
+        Resolve a hook as an anonymous ref task, outside the named task registry.
+        """
+        source = self.config._project_config
+        if (definition := source.options.poetry_hooks.get(name)) is None:
+            return None
+        label = f"poetry_hooks.{name}"
+        definition = {"ref": definition} if isinstance(definition, str) else definition
+        if "ref" not in definition:
+            raise ConfigValidationError(
+                "A poetry hook must be a ref task: use a task reference string "
+                "or a table with a 'ref' key",
+                task_name=label,
+            )
+        spec = self.create(label, "ref", definition, source=source)
+        spec.is_anonymous = True
+        return spec
 
     def load(self, task_name: str):
         task = self.config.lookup_task(task_name)
@@ -302,6 +320,7 @@ class PoeTask(metaclass=MetaPoeTask):
         source: ConfigPartition
         parent: PoeTask.TaskSpec | None = None
         group: GroupConfig | None = None
+        is_anonymous: bool = False
 
         def __init__(
             self,
@@ -412,7 +431,11 @@ class PoeTask(metaclass=MetaPoeTask):
             """
             Perform validations on this TaskSpec that apply to all task types
             """
-            if not self.parent and not _TASK_NAME_PATTERN.match(self.name):
+            if (
+                not self.parent
+                and not self.is_anonymous
+                and not _TASK_NAME_PATTERN.match(self.name)
+            ):
                 raise ConfigValidationError(
                     "Task names must start with a letter or underscore and contain "
                     "only alphanumeric characters, colon, underscore, dash, or plus."
