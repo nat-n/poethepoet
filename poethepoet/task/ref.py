@@ -241,7 +241,11 @@ class RefTask(PoeTask):
 
                 dep_task = await stage_task.run(context=context)
                 await task_state.add_child(dep_task)
-                await dep_task.wait(suppress_errors=False)
+                try:
+                    await dep_task.wait(suppress_errors=False)
+                except PoeException as error:
+                    # Raise an error that ignore_fail applies to
+                    raise ExecutionError(*error.args) from error.__cause__
                 if dep_task.has_failure:
                     raise ExecutionError(
                         f"Task graph aborted after failed task {stage_task.name!r}"

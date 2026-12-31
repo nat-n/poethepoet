@@ -412,6 +412,41 @@ def test_ref_to_task_with_failing_dep_fails_like_the_task_itself(
         assert result.stdout == ""
 
 
+def test_ignore_fail_covers_any_error_from_a_dep_of_the_target(temp_pyproject, run_poe):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.broken]
+        cmd = "poe_test_echo broken"
+        cwd = "missing"
+
+        [tool.poe.tasks.main]
+        cmd = "poe_test_echo main"
+        deps = ["broken"]
+
+        [tool.poe.tasks.after]
+        cmd = "poe_test_echo after"
+
+        [tool.poe.tasks.r]
+        ref = "main"
+
+        [tool.poe.tasks.r_ignore]
+        ref = "main"
+        ignore_fail = true
+
+        [tool.poe.tasks.seq_ignore]
+        sequence = ["main", "after"]
+        ignore_fail = true
+        """)
+    for task_name, code, prefix, stdout in (
+        ("r", 1, "Error", ""),
+        ("r_ignore", 0, "Warning", ""),
+        ("seq_ignore", 0, "Warning", "after\n"),
+    ):
+        result = run_poe(task_name, cwd=project_path)
+        assert result.code == code, result.capture
+        assert f"{prefix}: Working directory " in result.capture
+        assert result.stdout == stdout
+
+
 @pytest.mark.parametrize("executor", ['"simple"', "{}"], ids=["string", "empty_table"])
 def test_ref_rejects_executor(temp_pyproject, run_poe, executor):
     """
