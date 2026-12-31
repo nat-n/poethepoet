@@ -181,6 +181,8 @@ class PoeThePoet:
 
         try:
             await self.config.load(target_path=self.ui["project_root"])
+            # Discard any task specs created from previously loaded config
+            self._task_specs = None
             self.io.configure(baseline=self.config.verbosity)
             self.config.validate_groups()
             for task_spec in self.task_specs.load_all():

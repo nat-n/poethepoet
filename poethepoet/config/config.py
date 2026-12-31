@@ -41,11 +41,15 @@ class PoeConfig:
         "poe_tasks.json",
     )
     """
+    The directory to search for config from, if no path is given when loading it
+    """
+    _cwd: Path
+    """
     The parent directory of the project config file
     """
     _project_dir: Path
     """
-    A global cache of raw configs derived from task packages
+    A global cache of raw configs derived from task packages, for each project
     """
     _packaged_config_cache: dict[tuple[str, ...], dict] = {}
     _tasks: Mapping[str, TaskConfig] = {}
@@ -63,7 +67,8 @@ class PoeConfig:
             else:
                 self._config_filenames = tuple(config_name)
 
-        self._project_dir = Path.cwd() if cwd is None else Path(cwd)
+        self._cwd = Path.cwd() if cwd is None else Path(cwd)
+        self._project_dir = self._cwd
         self._project_config = ProjectConfig(
             {"tool.poe": table or {}}, path=self._project_dir, strict=False
         )
@@ -228,10 +233,13 @@ class PoeConfig:
         """
         target_path is the path to a file or directory for loading config
         If strict is false then some errors in the config structure are tolerated
+
+        This may be called repeatedly, e.g. by the poetry plugin, in which case the
+        previous config is replaced, unless no config file can be read.
         """
 
         for config_file in PoeConfigFile.find_config_files(
-            target_path=Path(target_path or self._project_dir),
+            target_path=Path(target_path or self._cwd),
             filenames=self._config_filenames,
             search_parent=not target_path,
         ):
@@ -249,6 +257,11 @@ class PoeConfig:
                         f"Config file at {config_file.path} is empty or invalid",
                         filename=str(config_file.path),
                     ) from config_file.error
+
+                # Discard everything derived from a previously loaded project config
+                self._included_config = []
+                self._packaged_config = []
+                self._tasks = {}
 
                 try:
                     self._project_config = ProjectConfig(
@@ -275,9 +288,7 @@ class PoeConfig:
                 raise PoeException(
                     f"No poe configuration found from location {target_path}"
                 )
-            raise PoeException(
-                f"No poe configuration found from location {self._project_dir}"
-            )
+            raise PoeException(f"No poe configuration found from location {self._cwd}")
 
         self._load_includes(strict=strict)
         await self._load_packages(strict=strict)
@@ -302,8 +313,10 @@ class PoeConfig:
             raise PoeException("Invalid configuration for include_script") from error
 
         invocation = ("$include_script$", include_script["script"])
+        # The same reference may resolve to a different script in another project
+        cache_key = (str(self._project_dir), *invocation)
 
-        if invocation not in self._packaged_config_cache:
+        if cache_key not in self._packaged_config_cache:
             from ..context import InitializationContext
             from ..env.task_env import TaskEnv
             from ..io import PoeIO
@@ -387,10 +400,10 @@ class PoeConfig:
                 )
                 return
 
-            self._packaged_config_cache[invocation] = parsed_result
+            self._packaged_config_cache[cache_key] = parsed_result
 
         try:
-            config_json = dict(self._packaged_config_cache[invocation])
+            config_json = dict(self._packaged_config_cache[cache_key])
             config_path = Path(
                 config_json.pop("config_path", self._project_config.path)
             )
