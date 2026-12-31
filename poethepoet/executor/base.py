@@ -416,7 +416,8 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
             raise
         except (OSError, ValueError) as error:
             reason = getattr(error, "strerror", None) or error
-            if self.working_dir and getattr(error, "filename", None) == (
+            # The filename may be a string or a Path
+            if self.working_dir and str(getattr(error, "filename", None)) == str(
                 self.working_dir
             ):
                 raise ExecutionError(

@@ -1,4 +1,5 @@
 import gc
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -125,15 +126,19 @@ def test_sequence_ignore_fail_with_executables_that_cannot_run(run_poe, temp_pyp
     assert result.stdout == "last\n"
 
 
+requires_file_permissions = pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="requires posix file permissions, which don't apply to root",
+)
+
+
 @pytest.mark.parametrize(
     ("problem", "reason"),
     [
         pytest.param(
             "locked_cwd",
             "could not be entered: Permission denied",
-            marks=pytest.mark.skipif(
-                sys.platform == "win32", reason="posix file permissions"
-            ),
+            marks=requires_file_permissions,
         ),
         ("null_byte", "could not be run: embedded null"),
     ],
@@ -179,6 +184,27 @@ def test_system_error_on_starting_cmd_is_a_task_failure(
     assert "Warning: " in ignored_result.capture
     assert reason in ignored_result.capture
     assert ignored_result.stdout == "last\n"
+
+
+@requires_file_permissions
+def test_locked_cwd_with_use_exec_is_reported(run_poe_subproc, temp_pyproject):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.locked_cwd]
+        cmd = "poe_test_echo locked"
+        cwd = "locked"
+        use_exec = true
+        """)
+    locked_path = project_path / "locked"
+    locked_path.mkdir()
+    locked_path.chmod(0o600)
+    try:
+        result = run_poe_subproc("locked_cwd", cwd=project_path)
+    finally:
+        locked_path.chmod(0o700)
+    assert result.code == 1
+    assert "Error: Working directory " in result.capture
+    assert "could not be entered: Permission denied" in result.capture
+    assert result.stdout == ""
 
 
 def test_setting_envvar_in_task(run_poe, projects):
