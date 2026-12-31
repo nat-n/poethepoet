@@ -67,8 +67,7 @@ class PoeThePoet:
 
     :param suppress_args:
         A sequence of identifiers for global arguments that should not be displayed in
-        the help message. If this includes "project_root" then the POE_PROJECT_DIR
-        environment variable is also ignored.
+        the help message.
     :type suppress_args: Sequence[str], optional
     """
 
@@ -154,8 +153,9 @@ class PoeThePoet:
         returns zero. Hooks are not registered as callable task names.
         """
         # Initialize CLI defaults used by execution and error reporting. Hook
-        # arguments go directly to the ref task, not through the CLI parser.
-        self.ui.parse_args(())
+        # arguments go directly to the ref task, not through the CLI parser. Setting -C
+        # stops POE_PROJECT_DIR from selecting another project.
+        self.ui.parse_args(("-C", str(self.config.project_dir)))
         return self._invoke(self._call(hook=name, hook_args=args))
 
     def _invoke(self, operation: Coroutine[Any, Any, int]) -> int:
