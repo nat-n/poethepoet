@@ -20,6 +20,7 @@ def select_hook_args():
         [
             Argument("command"),
             Argument("version", required=False, default="cleo-version"),
+            Argument("packages", required=False, is_list=True),
             Option("extras", "E", flag=False, is_list=True),
             Option("with", flag=False, is_list=True),
             Option("config-settings", "c", flag=False, is_list=True),
@@ -124,6 +125,27 @@ def test_list_requires_multiple_declaration(select_hook_args):
 
     with pytest.raises(PoePluginException, match="must declare multiple"):
         select_hook_args(["-E", "one"], [{"name": "extras"}])
+
+
+def test_list_positional_forwards_every_value(select_hook_args):
+    args = [
+        {"name": "version", "positional": True},
+        {"name": "packages", "positional": True, "multiple": True},
+    ]
+    assert select_hook_args(["1.2.3", "one", "two words"], args) == [
+        "1.2.3",
+        "one",
+        "two words",
+    ]
+    assert select_hook_args(["1.2.3"], args) == ["1.2.3"]
+
+
+def test_list_positional_requires_multiple_declaration(select_hook_args):
+    from poethepoet.exceptions import PoePluginException
+
+    args = [{"name": "packages", "positional": True}]
+    with pytest.raises(PoePluginException, match="to receive 'packages'"):
+        select_hook_args(["1.2.3", "one"], args)
 
 
 def test_omitted_positionals_cannot_shift_later_values(select_hook_args):
