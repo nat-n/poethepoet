@@ -140,9 +140,8 @@ If it declares the same arguments itself, then pass them on explicitly, for exam
 :toml:`ref = "prepare ${skip_root:+--skip-root}"`.
 
 .. note::
-  Hook tables require an updated poetry plugin and standalone poe installation;
-  older versions only accept strings. As with other refs, targets with
-  :toml:`use_exec = true` are not supported.
+  Hook tables require version 0.50.0 or later of both the poetry plugin and the
+  standalone poe CLI, if you use it.
 
 Known limitations
 -----------------
