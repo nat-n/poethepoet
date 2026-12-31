@@ -84,8 +84,7 @@ command by declaring the ``poetry_hooks`` global option like so:
 
 In this example the ``prep-assets`` task will be run as the first step when calling
 :sh:`poetry build` with an argument passed as if the task were being called via the
-poe CLI. We've also configured the ``archive-build`` task to be run after every
-successful build.
+poe CLI. We've also configured the ``archive-build`` task to be run after every build.
 
 If a task fails when running as a hook, then the poetry command will exit with an error.
 If it is a *pre* hook then this will cause the actual poetry command not to execute.
