@@ -133,11 +133,10 @@ such as :sh:`-E` and :sh:`--extras` are equivalent. Long matches take precedence
 over short matches; the first matching long option in :toml:`options` wins,
 regardless of which options were supplied.
 
-Use :toml:`multiple` for lists and :toml:`type = "boolean"` for flags. Combined groups
-or extras are split like poetry does, so :sh:`--with test,docs` gives two values. Normal
-:doc:`argument options <guides/args_guide>` apply, including defaults and boolean
-flags toggling their default. Positional arguments match by their poetry argument
-name; omitted positionals must come last, and values starting with ``-`` are rejected.
+See :doc:`the args guide <guides/args_guide>` for the available argument options.
+Combined groups or extras are split like poetry does, so :sh:`--with test,docs` gives
+two values. Positional arguments match by their poetry argument name; omitted
+positionals must come last, and values starting with ``-`` are rejected.
 
 The target inherits typed values. Declaring the same argument on the target
 overrides the inherited value with its own parsed value or default. Values aren't
