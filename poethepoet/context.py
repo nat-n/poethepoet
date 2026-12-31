@@ -162,7 +162,7 @@ class RunContext:
         self._shutdown_manager.tasks.add(task)
 
     @contextmanager
-    def output_streaming(self, enabled: bool = True):
+    def output_streaming(self, enabled: bool = True, prefix_stderr: bool = False):
         """
         When output streaming is enabled, all otherwise free task output to stdout will
         be captured by the executor, so that the calling task can process it as it
@@ -178,6 +178,7 @@ class RunContext:
         outer_value = self.enable_output_streaming
         outer_prefix_stderr = self.prefix_stderr
         self.enable_output_streaming = enabled
+        self.prefix_stderr = enabled and prefix_stderr
         try:
             yield True
         finally:

@@ -90,7 +90,7 @@ class PoeProcess:
         Yield chunks of the subprocess's stdout until it closes, or until it goes
         quiet or reaches the deadline once the subprocess has exited.
         """
-        async for chunk in self._read_stream(self._process.stdout, chunk_size):
+        async for chunk in self._read_stream(self._process.stdout, chunk_size, fd=1):
             yield chunk
 
     @property
@@ -102,11 +102,14 @@ class PoeProcess:
         Yield chunks of the subprocess's stderr, with the same idle and deadline
         limits as stdout.
         """
-        async for chunk in self._read_stream(self._process.stderr, chunk_size):
+        async for chunk in self._read_stream(self._process.stderr, chunk_size, fd=2):
             yield chunk
 
     async def _read_stream(
-        self, stream: asyncio.StreamReader | None, chunk_size: int
+        self,
+        stream: asyncio.StreamReader | None,
+        chunk_size: int,
+        fd: int | None = None,
     ) -> AsyncIterator[bytes]:
         if stream is None:
             return
@@ -135,7 +138,7 @@ class PoeProcess:
                     if deadline is None:
                         continue  # The subprocess exited, so start the deadline
                     # Quiet for too long, or out of time, since it exited
-                    self._close_pipes()
+                    self._close_pipes(fd)
                     return
                 if not (chunk := read_task.result()):
                     return
@@ -151,12 +154,19 @@ class PoeProcess:
             if read_task:
                 read_task.cancel()
 
-    def _close_pipes(self) -> None:
+    def _close_pipes(self, fd: int | None = None) -> None:
         """
-        Close the pipes of an exited subprocess that are still held open by other
-        processes, rather than leave asyncio to close them once its loop has closed.
+        Close the pipes (or a single pipe by fd) of an exited subprocess that are still
+        held open by other processes, rather than leave asyncio to close them once its
+        loop has closed.
         """
         if transport := getattr(self._process, "_transport", None):
+            if fd is not None and (
+                get_pipe_transport := getattr(transport, "get_pipe_transport", None)
+            ):
+                if pipe_transport := get_pipe_transport(fd):
+                    pipe_transport.close()
+                return
             transport.close()
 
     def interrupt(self) -> None:
@@ -532,8 +542,10 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                     popen_kwargs["stdout"] = capture_file
             else:
                 popen_kwargs["stdout"] = PIPE
-            if self.context.enable_output_streaming and getattr(
-                self.context, "prefix_stderr", False
+            if (
+                not self.capture_stdout
+                and self.context.enable_output_streaming
+                and getattr(self.context, "prefix_stderr", False)
             ):
                 popen_kwargs["stderr"] = PIPE
 
