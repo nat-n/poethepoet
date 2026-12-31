@@ -127,12 +127,10 @@ Running :sh:`poetry install -E docs -E tests --no-root` gives the expression
 explicitly supplied to poetry are forwarded. Omitted arguments use the hook's
 defaults, not poetry's. Hooks without :toml:`args` receive no poetry arguments.
 
-Options match by :sh:`--<name>`, or by :toml:`options` when set. Poetry aliases
-such as :sh:`-E` and :sh:`--extras` are equivalent. Long matches take precedence
-over short matches; the first matching long option in :toml:`options` wins,
-regardless of which options were supplied.
+Options match by :sh:`--<name>`, or by :toml:`options` when set, preferring long
+options. Poetry aliases such as :sh:`-E` and :sh:`--extras` are equivalent.
 
-See :doc:`the args guide <guides/args_guide>` for the available argument options.
+See :doc:`the args guide <guides/args_guide>` for general guidance on declaring args.
 Combined groups or extras are split like poetry does, so :sh:`--with test,docs` gives
 two values. Positional arguments match by their poetry argument name; omitted
 positionals must come last, and values starting with ``-`` are rejected.
