@@ -13,6 +13,23 @@ if TYPE_CHECKING:
     from .context import SchemaContext
 
 
+def poetry_hooks_schema(ctx: SchemaContext) -> dict:
+    """
+    Hooks are ref tasks with a separate namespace and a string shorthand.
+    """
+    result = {
+        "type": "object",
+        "additionalProperties": {
+            "anyOf": [
+                {"type": "string", "pattern": r"\S"},
+                {"$ref": "#/definitions/ref_task"},
+            ]
+        },
+    }
+    ctx.register("poetry_hooks", result)
+    return result
+
+
 def task_def_schema(ctx: SchemaContext) -> dict:
     """
     Build the task_def union — every accepted shape for "a task" in

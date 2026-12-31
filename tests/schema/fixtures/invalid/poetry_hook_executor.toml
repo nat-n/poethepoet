@@ -1,0 +1,6 @@
+# expected_error: cannot be set on a ref
+[tool.poe.poetry_hooks.pre_build]
+ref = "build"
+executor = "simple"
+[tool.poe.tasks]
+build = "echo build"

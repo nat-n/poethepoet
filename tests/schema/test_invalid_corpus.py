@@ -7,8 +7,8 @@ schema is too lax.
 Each fixture file's first line is `# expected_error: <substring>` —
 the runtime's ConfigValidationError message must contain that substring.
 
-The runtime check runs the same flow as ``PoeThePoet._call`` (config
-load + ``task_spec.validate``), so it covers both options-level errors
+The runtime check validates config, named tasks, and each hook as if selected
+by ``PoeThePoet._call``, so it covers both options-level errors
 caught by ``PoeOptions.parse`` and task-level errors caught by
 ``TaskSpec._task_validations`` (e.g. content+option restrictions).
 """
@@ -51,9 +51,8 @@ def _discover_invalid_fixtures() -> list[tuple[str, Path, str]]:
 
 def _run_runtime_validation(fixture_path: Path, tmp_path: Path) -> None:
     """
-    Mirror PoeThePoet._call's load-and-validate flow against the fixture.
-    Raises ConfigValidationError if either config load or
-    task_spec.validate rejects the config.
+    Validate the fixture's config, named tasks, and hook definitions.
+    Raises ConfigValidationError if config loading or task validation fails.
     """
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_bytes(fixture_path.read_bytes())
@@ -65,6 +64,11 @@ def _run_runtime_validation(fixture_path: Path, tmp_path: Path) -> None:
         poe.config.validate_groups()
         for task_spec in poe.task_specs.load_all():
             task_spec.validate(poe.config, poe.task_specs)
+        # Hook definitions are validated when selected, separately from named tasks.
+        for hook_name in poe.config._project_config.options.poetry_hooks:
+            hook_spec = poe.task_specs.get_poetry_hook(hook_name)
+            assert hook_spec is not None
+            hook_spec.validate(poe.config, poe.task_specs)
 
     asyncio.run(load_and_validate())
 

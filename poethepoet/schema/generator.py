@@ -24,6 +24,7 @@ _ROOT_PROPERTY_REFS: dict[str, str] = {
     "tasks": "tasks_map",
     "groups": "groups_map",
     "include_script": "include_script",
+    "poetry_hooks": "poetry_hooks",
 }
 
 
@@ -66,6 +67,7 @@ def build_schema() -> dict:
         executor_option_schema,
         groups_map_schema,
         include_script_schema,
+        poetry_hooks_schema,
         task_def_schema,
         task_def_with_case_schema,
         tasks_map_schema,
@@ -86,6 +88,7 @@ def build_schema() -> dict:
     tasks_map_schema(ctx)
     groups_map_schema(ctx)
     include_script_schema(ctx)
+    poetry_hooks_schema(ctx)
 
     # Apply the $ref swaps inside each task variant: env, envfile,
     # executor, args.

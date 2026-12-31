@@ -324,10 +324,10 @@ class ProjectConfig(ConfigPartition):
         plugin.
         """
 
-        poetry_hooks: Mapping[str, str] = EmptyDict
+        poetry_hooks: Mapping[str, str | Mapping[str, Any]] = EmptyDict
         """
-        Register tasks to run automatically before or after other poetry CLI
-        commands.
+        Register ref tasks to run before or after Poetry commands. Values may be
+        reference strings or tables with ref task options, including args.
         """
 
         shell_interpreter: ShellInterpreter | Sequence[ShellInterpreter] = "posix"

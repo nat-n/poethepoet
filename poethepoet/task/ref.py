@@ -3,7 +3,7 @@ from __future__ import annotations
 import shlex
 from typing import TYPE_CHECKING, Any
 
-from ..exceptions import ConfigValidationError, ExecutionError
+from ..exceptions import ConfigValidationError, ExecutionError, PoeException
 from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
@@ -153,11 +153,18 @@ class RefTask(PoeTask):
 
         extra_args = self._parse_and_register_args(env)
 
-        expanded_content = env.fill_template(self._parse_content())
-        invocation_tokens = tuple(
-            env.fill_template(token)
-            for token in self._split_invocation(expanded_content)
-        )
+        from ..helpers.parse.core import ParseError
+
+        try:
+            expanded_content = env.fill_template(self._parse_content())
+            invocation_tokens = tuple(
+                env.fill_template(token)
+                for token in self._split_invocation(expanded_content)
+            )
+        except ParseError as error:
+            raise PoeException(
+                f"Couldn't parse content of task {self.name!r}", error
+            ) from None
         if self._content_uses_extra_args():
             ref_invocation = invocation_tokens
         else:

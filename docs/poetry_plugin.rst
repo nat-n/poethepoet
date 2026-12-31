@@ -103,6 +103,53 @@ Namespaced commands like :bash:`poetry env info` can be specified with underscor
 
 All poetry commands are supported in principle.
 
+Hooks are :doc:`ref tasks <tasks/task_types/ref>`. Strings are shorthand refs;
+use a table to set task options such as :toml:`env`, :toml:`deps`, or :toml:`args`.
+
+Passing poetry arguments to a hook
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Declare :toml:`args` on the hook to select arguments from the poetry command:
+
+.. code-block:: toml
+
+  [tool.poe.poetry_hooks.post_install]
+  ref = "_report-install"
+  args = [
+    { name = "extras", multiple = true },
+    { name = "skip_root", options = ["--no-root"], type = "boolean" }
+  ]
+
+  [tool.poe.tasks._report-install]
+  expr = "{'extras': extras, 'skip_root': skip_root}"
+
+Running :sh:`poetry install -E docs -E tests --no-root` gives the expression
+``extras = ["docs", "tests"]`` and ``skip_root = True``. Only declared arguments
+explicitly supplied to poetry are forwarded. Omitted arguments use the hook's
+defaults, not poetry's. Hooks without :toml:`args` receive no poetry arguments.
+
+Options match by :sh:`--<name>`, or by :toml:`options` when set. Poetry aliases
+such as :sh:`-E` and :sh:`--extras` are equivalent. Long matches take precedence
+over short matches; the first matching long option in :toml:`options` wins,
+regardless of which options were supplied.
+
+Use :toml:`multiple` for lists and :toml:`type = "boolean"` for flags. Combined groups
+or extras are split like poetry does, so :sh:`--with test,docs` gives two values. Normal
+:doc:`argument options <guides/args_guide>` apply, including defaults and boolean
+flags toggling their default. Positional arguments match by their poetry argument
+name; omitted positionals must come last, and values starting with ``-`` are rejected.
+
+The target inherits typed values. Declaring the same argument on the target
+overrides the inherited value with its own parsed value or default. Values aren't
+automatically appended to its command line. Use argument options and ref
+interpolation to transform them, for example
+:toml:`ref = "prepare ${skip_root:+--skip-root}"`.
+
+.. note::
+  Hook tables require an updated poetry plugin and standalone poe installation;
+  older versions only accept strings. As with other refs, targets with
+  :toml:`use_exec = true` are not supported.
+
 Known limitations
 -----------------
 

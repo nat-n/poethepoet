@@ -1,0 +1,3 @@
+# expected_error: A poetry hook must be a ref task
+[tool.poe.poetry_hooks.pre_build]
+cmd = "echo build"

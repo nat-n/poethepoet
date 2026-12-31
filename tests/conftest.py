@@ -324,6 +324,7 @@ def run_poe(capfd, projects):
         config_name=None,
         program_name="poe",
         env: Mapping[str, str] | None = None,
+        poetry_hook: str | None = None,
     ) -> PoeTestRunResult:
         cwd = projects.get(project, cwd)
         output_capture = StringIO()
@@ -337,7 +338,11 @@ def run_poe(capfd, projects):
                 program_name=program_name,
                 env=run_env,
             )
-            result_code = poe(run_args)
+            result_code = (
+                poe.run_poetry_hook(poetry_hook, args=run_args)
+                if poetry_hook is not None
+                else poe(run_args)
+            )
         output_capture.seek(0)
         captured_out, captured_err = capfd.readouterr()
         return PoeTestRunResult(

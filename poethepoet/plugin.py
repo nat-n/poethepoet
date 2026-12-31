@@ -1,20 +1,30 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from cleo.commands.command import Command
 from cleo.events.console_events import COMMAND, TERMINATE
 from poetry.console.application import COMMANDS, Application
 from poetry.plugins.application_plugin import ApplicationPlugin
 
-from .exceptions import PoePluginException
+from .exceptions import PoeException, PoePluginException
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from typing import Any
+
     from cleo.events.console_command_event import ConsoleCommandEvent
     from cleo.events.event_dispatcher import EventDispatcher
     from cleo.io.io import IO
+    from cleo.io.outputs.stream_output import StreamOutput
 
     from .config import PoeConfig
+    from .task.args import ArgsDef
+
+
+# List options with values that poetry further splits by the given separator, where None
+# means any whitespace, e.g. `--with=test,docs` or `--extras="mysql pgsql"`
+_SPLIT_OPTIONS = {"with": ",", "without": ",", "only": ",", "extras": None}
 
 
 class PoeCommand(Command):
@@ -64,8 +74,8 @@ class PoeCommand(Command):
 
         poe = PoeThePoet(
             config=poe_config,
-            output=io.output.stream,
-            poetry_env_path=poetry_env_path,
+            output=cast("StreamOutput", io.output).stream,
+            poetry_env_path=str(poetry_env_path) if poetry_env_path else None,
             program_name=f"poetry {cls.command_prefix}",
             # Suppress global CLI options on poe that don't work as a poetry plugin
             suppress_args=(
@@ -210,28 +220,33 @@ class PoetryPlugin(ApplicationPlugin):
         )
 
     def _register_command_event_handler(
-        self, application: Application, hooks: dict[str, str], poe_config: PoeConfig
+        self, application: Application, hooks: Mapping[str, Any], poe_config: PoeConfig
     ):
         if not hooks:
             return
+        dispatcher = application.event_dispatcher
+        if dispatcher is None:
+            raise PoePluginException("Poetry's event dispatcher is unavailable")
 
         pre_hooks = {}
         post_hooks = {}
-        for key, task_ref in hooks.items():
-            prefix, command = key.split("_", 1)
+        for key in hooks:
+            prefix, separator, command = key.partition("_")
+            if prefix not in ("pre", "post") or not separator or not command:
+                continue
             command = command.replace("_", " ")
             if prefix == "pre":
-                pre_hooks[command] = task_ref
+                pre_hooks[command] = key
             if prefix == "post":
-                post_hooks[command] = task_ref
+                post_hooks[command] = key
 
         if pre_hooks:
-            application.event_dispatcher.add_listener(
+            dispatcher.add_listener(
                 COMMAND,
                 self._get_command_event_handler(pre_hooks, application, poe_config),
             )
         if post_hooks:
-            application.event_dispatcher.add_listener(
+            dispatcher.add_listener(
                 TERMINATE,
                 self._get_command_event_handler(post_hooks, application, poe_config),
             )
@@ -244,15 +259,27 @@ class PoetryPlugin(ApplicationPlugin):
             event_name: str,
             dispatcher: EventDispatcher,
         ) -> None:
-            task = hooks.get(event.command.name)
-            if not task:
+            hook = hooks.get(event.command.name or "")
+            if not hook:
                 return
 
-            import shlex
+            if not event.command._ignore_validation_errors:
+                # Cleo ignores any error from parsing the command line until after
+                # COMMAND hooks are run, and stops reading arguments at the first one.
+                # Parse again to raise the error instead of running the hook.
+                event.io.input.bind(event.command.definition)
 
-            task_status = PoeCommand.get_poe(application, event.io, poe_config)(
-                cli_args=shlex.split(task), internal=True
-            )
+            poe = PoeCommand.get_poe(application, event.io, poe_config)
+            definition = poe_config._project_config.options.poetry_hooks[hook]
+            try:
+                args = _get_hook_args(
+                    event.io,
+                    definition.get("args") if isinstance(definition, dict) else None,
+                )
+                task_status = poe.run_poetry_hook(hook, args=args)
+            except PoeException as error:
+                poe.io.print_error(f"Error in Poetry hook {hook!r}: {error.msg}")
+                task_status = 1
 
             if task_status:
                 event.io.write_line(
@@ -303,7 +330,108 @@ class PoetryPlugin(ApplicationPlugin):
             return continue_run(self, io)
 
         # Apply the patch
-        cleo.application.Application._run = _run
+        cleo.application.Application._run = _run  # type: ignore[method-assign]
+
+
+def _get_hook_args(io: IO, args: ArgsDef | None) -> list[str]:
+    """
+    Select explicitly supplied Cleo inputs and re-emit them using the hook's options.
+
+    Cleo's public input properties merge defaults. The private dictionaries retain
+    only supplied values, with short options already resolved to canonical names.
+    Resolve matches before looking at values so spelling and omission cannot change
+    the destination. Long options beat shortcuts; ties follow declaration order.
+    """
+    if not args:
+        return []
+
+    from .task.args import ArgSpec
+
+    specs = list(ArgSpec.parse(args))
+    definition = io.input._definition
+    candidates: list[tuple[int, int, int, str, str]] = []
+    for arg_index, arg in enumerate(specs):
+        if arg.positional:
+            continue
+        for option_index, option in enumerate(arg.options):
+            if option.startswith("--") and definition.has_option(option[2:]):
+                candidates.append((0, arg_index, option_index, option[2:], option))
+            elif option.startswith("-") and definition.has_shortcut(option[1:]):
+                candidates.append(
+                    (
+                        1,
+                        arg_index,
+                        option_index,
+                        definition.shortcut_to_name(option[1:]),
+                        option,
+                    )
+                )
+
+    selected: dict[int, tuple[str, str]] = {}
+    claimed: set[str] = set()
+    for _, arg_index, _, name, option in sorted(candidates):
+        if name not in claimed and arg_index not in selected:
+            selected[arg_index] = (name, option)
+            claimed.add(name)
+
+    positionals: list[str] = []
+    options: list[str] = []
+    omitted_positional: str | None = None
+    for arg_index, arg in enumerate(specs):
+        if arg.positional:
+            if (value := io.input._arguments.get(arg.options[0])) is None:
+                omitted_positional = arg.name
+                continue
+            if omitted_positional is not None:
+                raise PoePluginException(
+                    f"Cannot forward positional argument {arg.name!r} after omitted "
+                    f"argument {omitted_positional!r}; reorder the hook's positional "
+                    "arguments so omitted arguments come last"
+                )
+            if isinstance(value, list) and not arg.multiple:
+                raise PoePluginException(
+                    f"Hook argument {arg.name!r} must declare multiple "
+                    f"to receive {arg.options[0]!r}"
+                )
+            values = [
+                str(item) for item in (value if isinstance(value, list) else [value])
+            ]
+            if any(item.startswith("-") for item in values):
+                raise PoePluginException(
+                    f"Cannot forward a value starting with '-' to positional "
+                    f"hook argument {arg.name!r}"
+                )
+            positionals.extend(values)
+            continue
+        if arg_index not in selected:
+            continue
+        name, option = selected[arg_index]
+        if name not in io.input._options:
+            continue
+        value = io.input._options[name]
+        if definition.option(name).is_flag():
+            options.append(option)
+        elif value is not None:
+            if isinstance(value, list) and not arg.multiple:
+                raise PoePluginException(
+                    f"Hook argument {arg.name!r} must declare multiple "
+                    f"to receive --{name}"
+                )
+            values = value if isinstance(value, list) else [value]
+            if isinstance(value, list) and name in _SPLIT_OPTIONS:
+                values = [
+                    part.strip()
+                    for item in value
+                    for part in item.split(_SPLIT_OPTIONS[name])
+                ]
+            if not values:
+                options.append(option)
+            options.extend(
+                f"{option}={item}" if option.startswith("--") else f"{option}{item}"
+                for item in values
+            )
+
+    return [*positionals, *options]
 
 
 def _index_of_first_non_option(tokens: list[str]):

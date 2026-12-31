@@ -579,3 +579,21 @@ def test_env_output_of_ref_can_be_used(temp_pyproject, run_poe):
     result = run_poe("consumer", cwd=project_path)
     assert result.code == 0, result.capture
     assert result.stdout == "got bar\n"
+
+
+@pytest.mark.parametrize(
+    "content", ["target '${1}'", "target ${VALUE}"], ids=["content", "variable"]
+)
+def test_ref_reports_malformed_parameter_expansion(temp_pyproject, run_poe, content):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.target]
+        cmd = "poe_test_echo target"
+
+        [tool.poe.tasks.r]
+        ref = "{content}"
+        """)
+    result = run_poe("r", cwd=project_path, env={"VALUE": "${1}"})
+    assert result.code == 1
+    assert "Error: Couldn't parse content of task 'r'\n" in result.capture
+    assert "Bad substitution" in result.capture
+    assert result.stdout == ""
