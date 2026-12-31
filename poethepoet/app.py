@@ -128,13 +128,10 @@ class PoeThePoet:
         self._poetry_env_path = poetry_env_path
         self._env = env if env is not None else os.environ
 
-    def __call__(self, cli_args: Sequence[str], internal: bool = False) -> int:
+    def __call__(self, cli_args: Sequence[str]) -> int:
         """
         :param cli_args:
             A sequence of command line arguments to pass to poe (i.e. sys.argv[1:])
-        :param internal:
-            Indicates that this is an internal call to run poe, e.g. from a
-            plugin hook.
         """
 
         self.ui.parse_args(cli_args)
@@ -143,7 +140,7 @@ class PoeThePoet:
             self.ui.print_version()
             return 0
 
-        return self._invoke(self._call(internal))
+        return self._invoke(self._call())
 
     def run_poetry_hook(self, name: str, args: Sequence[str] = ()) -> int:
         """
@@ -176,7 +173,6 @@ class PoeThePoet:
 
     async def _call(
         self,
-        internal: bool = False,
         *,
         hook: str | None = None,
         hook_args: Sequence[str] = (),
@@ -217,7 +213,7 @@ class PoeThePoet:
                 hook_spec, (hook_spec.name, *hook_args), cwd=target_spec.source.cwd
             )
         else:
-            task = self.resolve_task(internal)
+            task = self.resolve_task()
         if not task:
             return 1
 
@@ -240,7 +236,7 @@ class PoeThePoet:
             self._task_specs = TaskSpecFactory(self.config)
         return self._task_specs
 
-    def resolve_task(self, allow_hidden: bool = False) -> PoeTask | None:
+    def resolve_task(self) -> PoeTask | None:
         task = tuple(self.ui["task"])
         if not task:
             try:
@@ -254,7 +250,7 @@ class PoeThePoet:
             self.print_help(error=PoeException(f"Unrecognized task {task_name!r}"))
             return None
 
-        if task_name.startswith("_") and not allow_hidden:
+        if task_name.startswith("_"):
             self.print_help(
                 error=PoeException(
                     "Tasks prefixed with `_` cannot be executed directly"
