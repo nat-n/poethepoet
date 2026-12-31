@@ -451,10 +451,9 @@ class PoeTaskArgs:
         if isinstance(default, str):
             default = env.fill_template(default)
 
-        result = {
-            "default": default,
-            "help": arg.get("help", ""),
-        }
+        # Help is left out because this parser never displays it, and argparse would
+        # treat it as a format string, so a "%" in it could be an error
+        result = {"default": default}
 
         required = arg.get("required", False)
         multiple = arg.get("multiple", False)
