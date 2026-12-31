@@ -127,6 +127,19 @@ def test_list_requires_multiple_declaration(select_hook_args):
         select_hook_args(["-E", "one"], [{"name": "extras"}])
 
 
+@pytest.mark.parametrize("option", ["output", "extras"])
+def test_boolean_rejects_option_value_without_revealing_it(select_hook_args, option):
+    from poethepoet.exceptions import PoePluginException
+
+    args = [{"name": option, "type": "boolean"}]
+    with pytest.raises(
+        PoePluginException, match="may not have type 'boolean'"
+    ) as error:
+        select_hook_args([f"--{option}=s3cret"], args)
+    assert "s3cret" not in str(error.value)
+    assert select_hook_args([], args) == []
+
+
 def test_list_positional_forwards_every_value(select_hook_args):
     args = [
         {"name": "version", "positional": True},

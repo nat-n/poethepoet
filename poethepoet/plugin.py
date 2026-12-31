@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, cast
 
 from cleo.commands.command import Command
 from cleo.events.console_events import COMMAND, TERMINATE
+from cleo.events.console_terminate_event import ConsoleTerminateEvent
 from poetry.console.application import COMMANDS, Application
 from poetry.plugins.application_plugin import ApplicationPlugin
 
@@ -258,7 +259,7 @@ class PoetryPlugin(ApplicationPlugin):
         self, hooks: dict[str, str], application: Application, poe_config: PoeConfig
     ):
         def command_event_handler(
-            event: ConsoleCommandEvent,
+            event: ConsoleCommandEvent | ConsoleTerminateEvent,
             event_name: str,
             dispatcher: EventDispatcher,
         ) -> None:
@@ -285,6 +286,13 @@ class PoetryPlugin(ApplicationPlugin):
                 task_status = 1
 
             if task_status:
+                if isinstance(event, ConsoleTerminateEvent) and event.exit_code:
+                    # Exiting here would stop poetry from reporting its own error
+                    event.io.write_line(
+                        "<error>Hook task failed after the command had already "
+                        "failed</error>"
+                    )
+                    return
                 event.io.write_line(
                     "<error>Cancelling command due to failed hook task</error>"
                 )
@@ -415,6 +423,12 @@ def _get_hook_args(io: IO, args: ArgsDef | None) -> list[str]:
         if definition.option(name).is_flag():
             options.append(option)
         elif value is not None:
+            if arg.type == "boolean":
+                # Checked here because argparse would include the value in its error
+                raise PoePluginException(
+                    f"Hook argument {arg.name!r} may not have type 'boolean' "
+                    f"to receive the value of --{name}"
+                )
             if isinstance(value, list) and not arg.multiple:
                 raise PoePluginException(
                     f"Hook argument {arg.name!r} must declare multiple "

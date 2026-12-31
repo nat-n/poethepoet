@@ -283,6 +283,31 @@ def test_real_poetry_hook_failure_stops_command(run_poetry_2, hook, temp_pyproje
 
 
 @pytest.mark.slow
+def test_real_poetry_error_is_reported_when_post_hook_also_fails(
+    run_poetry_2, temp_pyproject
+):
+    project = temp_pyproject("""
+        [tool.poetry]
+        name = "hook-failure"
+        version = "0.1.0"
+        description = ""
+        authors = []
+        [tool.poetry.dependencies]
+        python = ">=3.11"
+        [tool.poe]
+        executor = "simple"
+        [tool.poe.poetry_hooks]
+        post_version = "fail"
+        [tool.poe.tasks.fail]
+        cmd = "python -c 'import sys; sys.exit(7)'"
+    """)
+    result = run_poetry_2(["version", "not-a-version"], cwd=project)
+    assert result.code == 1, result
+    assert "Hook task failed after the command had already failed" in result.stdout
+    assert "Invalid PEP 440 version: 'not-a-version'" in result.stdout + result.stderr
+
+
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("arguments", "multiple", "expected"),
     [
