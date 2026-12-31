@@ -265,6 +265,8 @@ class ParallelTask(PoeTask):
             task_state.ignore_failure()
 
         with context.output_streaming(enabled=True) as streaming_enabled:
+            if streaming_enabled:
+                task_state.stream_processes()
             for subtask in self._subtasks:
                 subtask_run: PoeTaskRun | None = None
                 try:

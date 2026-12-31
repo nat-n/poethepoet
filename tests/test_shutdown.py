@@ -449,9 +449,11 @@ def test_interrupt_stops_background_jobs_that_ignore_interrupts(
     assert not _is_alive(int(pid_file.read_text()))
 
 
-def _start_task_and_wait_for_pid_file(run_poe_subproc_handle, project_path, pid_file):
+def _start_task_and_wait_for_pid_file(
+    run_poe_subproc_handle, project_path, pid_file, timeout: float = 10.0
+):
     poe_handle = run_poe_subproc_handle("task", cwd=str(project_path))
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if poe_handle.process.poll() is not None:
             pytest.fail(f"Poe exited early: {poe_handle.result()}")
@@ -514,4 +516,36 @@ def test_interrupt_stops_the_task_and_exits_with_the_signal_status(
     assert not [
         line for line in result.capture_lines if line.startswith(("Warning:", "Error:"))
     ]
+    assert _wait_for_pid_exit(int(pid_file.read_text()))
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+def test_interrupt_stops_deeply_nested_tasks(
+    run_poe_subproc_handle, temp_pyproject, deeply_nested_tasks, tmp_path, sig
+):
+    """
+    Tasks nested deeper than Python's recursion limit are stopped on ctrl+c or
+    SIGTERM without recursing through every level
+    """
+    pid_file = tmp_path / "child.pid"
+    project_path = temp_pyproject(
+        deeply_nested_tasks(
+            1500,
+            f"cmd = \"poe_test_delayed_echo_with_pidfile 60000 'done' '{pid_file}'\"",
+        )
+        + '\n[tool.poe.tasks.task]\nref = "level0"\n'
+    )
+    # Starting 1500 levels of tasks takes a few seconds, more on a slow runner
+    poe_handle = _start_task_and_wait_for_pid_file(
+        run_poe_subproc_handle, project_path, pid_file, timeout=30.0
+    )
+
+    poe_handle.process.send_signal(sig)
+    result = poe_handle.result(timeout=30)
+
+    assert result.code == 128 + sig, result.capture
+    # Not a check for any traceback, because the interrupted helper prints its own
+    assert "RecursionError" not in result.capture + result.stderr
     assert _wait_for_pid_exit(int(pid_file.read_text()))
