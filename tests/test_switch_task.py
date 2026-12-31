@@ -836,3 +836,52 @@ def test_switch_default_pass_without_match_has_empty_output(
     result = run_poe(task, cwd=project_path)
     assert result.code == 0, result.capture
     assert result.stdout == expected
+
+
+def test_parallel_switch_controls_do_not_collide(temp_pyproject, run_poe):
+    """
+    Concurrent runs of the same switch task each read their own control task output
+    instead of overwriting one another in a shared cache
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.pick]
+        control.script = "poe_ctl:next_case"
+        switch = [
+            { case = "1", cmd = "poe_test_echo case-1" },
+            { case = "2", cmd = "poe_test_echo case-2" },
+            { case = "3", cmd = "poe_test_echo case-3" },
+            { case = "4", cmd = "poe_test_echo case-4" },
+        ]
+
+        [tool.poe.tasks.all4]
+        parallel = ["pick", "pick", "pick", "pick"]
+        """)
+    (project_path / "poe_ctl.py").write_text(
+        "import pathlib, time\n"
+        "def next_case():\n"
+        "    counter_file = pathlib.Path('counter.txt')\n"
+        "    lock_file = pathlib.Path('counter.lock')\n"
+        "    while True:\n"
+        "        try:\n"
+        "            with lock_file.open('x'):\n"
+        "                break\n"
+        "        except FileExistsError:\n"
+        "            time.sleep(0.01)\n"
+        "    try:\n"
+        "        raw = counter_file.read_text() if counter_file.exists() else '0'\n"
+        "        count = int(raw) + 1\n"
+        "        counter_file.write_text(str(count))\n"
+        "    finally:\n"
+        "        lock_file.unlink(missing_ok=True)\n"
+        "    time.sleep(0.2)\n"
+        "    print(count)\n",
+        encoding="utf-8",
+    )
+    result = run_poe("all4", cwd=project_path)
+    assert result.code == 0, result.capture
+    cases = sorted(
+        line.rsplit("|", 1)[-1].strip()
+        for line in result.stdout.splitlines()
+        if "case-" in line
+    )
+    assert cases == ["case-1", "case-2", "case-3", "case-4"]

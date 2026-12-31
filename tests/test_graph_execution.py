@@ -850,3 +850,94 @@ def test_uses_env_output_is_expanded_for_each_consumer(run_poe, env_precedence_p
     ]
     assert result.capture.count("Poe <= poe_test_echo_lines") == 1
     assert result.stderr == ""
+
+
+def test_uses_does_not_read_stale_output_from_earlier_run(temp_pyproject, run_poe):
+    """
+    A consumer that runs again gets empty output when its dependency fails to produce
+    output on the second run, rather than reading the output from the first run
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.all]
+        sequence = ["consumer", "cleanup", "consumer"]
+
+        [tool.poe.tasks.cleanup]
+        script = "shutil:rmtree('work')"
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo got:${VALUE}"
+        uses = { VALUE = "dep" }
+
+        [tool.poe.tasks.dep]
+        ref = "once_wrapper"
+        ignore_fail = true
+
+        [tool.poe.tasks.once_wrapper]
+        cmd = "poe_test_echo fresh"
+        deps = ["once"]
+
+        [tool.poe.tasks.once]
+        cmd = "poe_test_echo ok"
+        cwd = "work"
+        """)
+    (project_path / "work").mkdir()
+    result = run_poe("all", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "ok\ngot:fresh\ngot:\n"
+
+
+def test_uses_env_does_not_read_stale_output_from_earlier_run(temp_pyproject, run_poe):
+    """
+    A uses_env consumer that runs again does not inherit env vars parsed from an
+    earlier run's output when its dependency fails to produce output on the second run
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.all]
+        sequence = ["consumer", "cleanup", "consumer"]
+
+        [tool.poe.tasks.cleanup]
+        script = "shutil:rmtree('work')"
+
+        [tool.poe.tasks.consumer]
+        expr = "'got:' + os.environ.get('FRESH_VAL', '')"
+        imports = ["os"]
+        uses_env = "dep"
+
+        [tool.poe.tasks.dep]
+        ref = "once_wrapper"
+        ignore_fail = true
+
+        [tool.poe.tasks.once_wrapper]
+        cmd = "poe_test_echo FRESH_VAL=yes"
+        deps = ["once"]
+
+        [tool.poe.tasks.once]
+        cmd = "poe_test_echo ok"
+        cwd = "work"
+        """)
+    (project_path / "work").mkdir()
+    result = run_poe("all", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "ok\ngot:yes\ngot:\n"
+
+
+def test_uses_env_handles_empty_output_from_missing_dep(temp_pyproject, run_poe):
+    """
+    uses_env treats a dependency that saved no output as empty rather than failing
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.missing]
+        cmd = "no_such_executable_for_poe_tests"
+
+        [tool.poe.tasks.dep]
+        ref = "missing"
+        ignore_fail = true
+
+        [tool.poe.tasks.consumer]
+        expr = "'got:' + os.environ.get('MISSING_VAL', '')"
+        imports = ["os"]
+        uses_env = "dep"
+        """)
+    result = run_poe("consumer", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "got:\n"

@@ -358,8 +358,13 @@ class PoeConfig:
                 )
                 return
 
-            # TODO: get the actual output from the subprocess directly?
-            script_result = context.get_task_output(invocation)
+            from ..executor.base import format_task_output
+
+            script_result = (
+                format_task_output(subproc.captured_stdout)
+                if subproc.captured_stdout is not None
+                else ""
+            )
 
             try:
                 parsed_result = json.loads(script_result)

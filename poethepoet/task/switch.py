@@ -371,7 +371,7 @@ class SwitchTask(PoeTask):
             )
             return
 
-        control_task_output = context.get_task_output(self.control_task.invocation)
+        control_task_output = control_task_run.get_captured_output()
         case_task = self.switch_tasks.get(
             control_task_output, self.switch_tasks.get(DEFAULT_CASE)
         )
@@ -380,7 +380,7 @@ class SwitchTask(PoeTask):
             if self.spec.options.default == "pass":
                 if self.capture_stdout is True:
                     # No case task ran, so the output of this task is empty
-                    context.save_task_output(self.invocation, b"")
+                    task_state.captured_output = ""
                 return
             raise ExecutionError(
                 f"Control value {control_task_output!r} did not match any cases in "
@@ -395,11 +395,4 @@ class SwitchTask(PoeTask):
         await case_task_run.wait(suppress_errors=False)
 
         if self.capture_stdout is True:
-            # The executor saved output for the case task, but we need it to be
-            # registered for this switch task as well
-            context.save_task_output(
-                self.invocation,
-                context.get_task_output(
-                    case_task.invocation, collapse_whitespace=False
-                ).encode(),
-            )
+            task_state.captured_output = case_task_run.captured_output

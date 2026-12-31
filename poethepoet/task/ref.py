@@ -175,15 +175,23 @@ class RefTask(PoeTask):
         )
 
         if task.has_deps():
+            sink_task_run: PoeTaskRun | None = None
             try:
-                await self._run_task_graph(task, context, env, task_state)
+                sink_task_run = await self._run_task_graph(
+                    task, context, env, task_state
+                )
             except ExecutionError as error:
                 if ignore_fail:
                     self._warn_subtask_failure(context, error.msg)
                 else:
                     raise
             await task_state.finalize()
-            self._save_captured_output(context, task)
+            if (
+                self.capture_stdout is True
+                and not context.dry
+                and sink_task_run is not None
+            ):
+                task_state.captured_output = sink_task_run.captured_output
             return
 
         child_task = await task.run(context=context, parent_env=env)
@@ -196,25 +204,8 @@ class RefTask(PoeTask):
                 self._warn_subtask_failure(context, error.msg)
             else:
                 raise
-        self._save_captured_output(context, task)
-
-    def _save_captured_output(self, context: RunContext, task: PoeTask):
-        """
-        The referenced task's output is saved under its own invocation, so save it
-        for this ref task too, e.g. for a task that uses this one. If the referenced
-        task saved no output, e.g. because it failed to start and that was ignored,
-        save empty output.
-        """
-        if self.capture_stdout is not True or context.dry:
-            return
-        context.save_task_output(
-            self.invocation,
-            (
-                context.get_task_output(task.invocation, collapse_whitespace=False)
-                if context.has_task_output(task.invocation)
-                else ""
-            ).encode(),
-        )
+        if self.capture_stdout is True and not context.dry:
+            task_state.captured_output = child_task.captured_output
 
     async def _run_task_graph(
         self,
@@ -222,24 +213,33 @@ class RefTask(PoeTask):
         context: RunContext,
         env: TaskEnv,
         task_state: PoeTaskRun,
-    ):
+    ) -> PoeTaskRun:
         from ..exceptions import ExecutionError
         from .graph import TaskExecutionGraph
 
         graph = TaskExecutionGraph(task, context, parent_env=env)
+        captured_runs: dict[tuple[str, ...], PoeTaskRun] = {}
         plan = graph.get_execution_plan()
         for stage in plan:
             for stage_task in stage:
                 if stage_task == task:
                     # The final sink task gets special treatment
-                    sink_task_run = await task.run(context=context, parent_env=env)
+                    sink_task_run = await task.run(
+                        context=context,
+                        parent_env=env,
+                        dependency_runs=captured_runs,
+                    )
                     await task_state.add_child(sink_task_run)
                     # Errors from child task runs are otherwise suppressed, so they
                     # must be raised here to fail this task
                     await sink_task_run.wait(suppress_errors=False)
-                    return
+                    return sink_task_run
 
-                dep_task = await stage_task.run(context=context)
+                dep_task = await stage_task.run(
+                    context=context, dependency_runs=captured_runs
+                )
+                if stage_task.capture_stdout is True:
+                    captured_runs[stage_task.invocation] = dep_task
                 await task_state.add_child(dep_task)
                 try:
                     await dep_task.wait(suppress_errors=False)
