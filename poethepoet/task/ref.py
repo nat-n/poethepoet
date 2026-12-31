@@ -157,14 +157,11 @@ class RefTask(PoeTask):
 
         try:
             expanded_content = env.fill_template(self._parse_content())
-            invocation_tokens = tuple(
-                env.fill_template(token)
-                for token in self._split_invocation(expanded_content)
-            )
         except ParseError as error:
             raise PoeException(
                 f"Couldn't parse content of task {self.name!r}", error
             ) from None
+        invocation_tokens = self._split_invocation(expanded_content)
         if self._content_uses_extra_args():
             ref_invocation = invocation_tokens
         else:
@@ -244,7 +241,7 @@ class RefTask(PoeTask):
 
                 dep_task = await stage_task.run(context=context)
                 await task_state.add_child(dep_task)
-                await dep_task.wait()
+                await dep_task.wait(suppress_errors=False)
                 if dep_task.has_failure:
                     raise ExecutionError(
                         f"Task graph aborted after failed task {stage_task.name!r}"

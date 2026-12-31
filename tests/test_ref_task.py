@@ -382,6 +382,36 @@ def test_ref_to_task_with_deps_fails_like_the_task_itself(
             assert expected_error in result.capture
 
 
+@pytest.mark.parametrize("dep_options", ["", "ignore_fail = true"])
+def test_ref_to_task_with_failing_dep_fails_like_the_task_itself(
+    temp_pyproject, run_poe, dep_options
+):
+    """
+    An error that stops a dep from running is reported, and isn't ignored by its
+    ignore_fail option, which only applies to exit codes
+    """
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.broken]
+        cmd = "poe_test_echo *.nomatch"
+        empty_glob = "fail"
+        {dep_options}
+
+        [tool.poe.tasks.main]
+        cmd = "poe_test_echo main"
+        deps = ["broken"]
+
+        [tool.poe.tasks.r]
+        ref = "main"
+        """)
+    for task_name in ("main", "r"):
+        result = run_poe(task_name, cwd=project_path)
+        assert result.code == 1, result.capture
+        assert result.capture.startswith(
+            "Error: Glob pattern '*.nomatch' did not match any files"
+        ), task_name
+        assert result.stdout == ""
+
+
 @pytest.mark.parametrize("executor", ['"simple"', "{}"], ids=["string", "empty_table"])
 def test_ref_rejects_executor(temp_pyproject, run_poe, executor):
     """
@@ -582,17 +612,64 @@ def test_env_output_of_ref_can_be_used(temp_pyproject, run_poe):
 
 
 @pytest.mark.parametrize(
-    "content", ["target '${1}'", "target ${VALUE}"], ids=["content", "variable"]
+    "value",
+    ["pa$HOME", "${HOME}", "${1}", "two words", r"C:\work\dist", r"\\server\share"],
 )
-def test_ref_reports_malformed_parameter_expansion(temp_pyproject, run_poe, content):
-    project_path = temp_pyproject(f"""
+def test_quoted_value_in_ref_is_passed_on_unchanged(temp_pyproject, run_poe, value):
+    """
+    Variables are only expanded in the ref itself, and not in the resulting values
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.show]
+        expr = "value"
+        args = ["value"]
+
+        [tool.poe.tasks.r]
+        ref = "show --value='${given}'"
+        args = ["given"]
+        """)
+    result = run_poe("r", f"--given={value}", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == f"{value}\n"
+
+
+def test_escaped_variable_in_ref_is_not_expanded(temp_pyproject, run_poe):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.show]
+        expr = "value"
+        args = ["value"]
+
+        [tool.poe.tasks.r]
+        ref = 'show --value=\\$HOME'
+        """)
+    result = run_poe("r", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "$HOME\n"
+
+
+def test_poe_extra_args_in_ref_are_passed_on_unchanged(temp_pyproject, run_poe):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.show]
+        expr = "values"
+        args = [{ name = "values", positional = true, multiple = true }]
+
+        [tool.poe.tasks.r]
+        ref = "show $POE_EXTRA_ARGS"
+        """)
+    result = run_poe("r", "$HOME", "it's", "two words", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == """['$HOME', "it's", 'two words']\n"""
+
+
+def test_ref_reports_malformed_parameter_expansion(temp_pyproject, run_poe):
+    project_path = temp_pyproject("""
         [tool.poe.tasks.target]
         cmd = "poe_test_echo target"
 
         [tool.poe.tasks.r]
-        ref = "{content}"
+        ref = "target '${1}'"
         """)
-    result = run_poe("r", cwd=project_path, env={"VALUE": "${1}"})
+    result = run_poe("r", cwd=project_path)
     assert result.code == 1
     assert "Error: Couldn't parse content of task 'r'\n" in result.capture
     assert "Bad substitution" in result.capture
