@@ -1,7 +1,10 @@
 import importlib.util
+import io
 import json
 import subprocess
 from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -80,6 +83,19 @@ def source_schema(schemastore_pr, tmp_path, monkeypatch):
     return schema_path
 
 
+@pytest.fixture
+def fork(schemastore_pr, tmp_path, monkeypatch):
+    """
+    A local stand-in for the fork of SchemaStore, without any open PR
+    """
+    repo = tmp_path / "fork.git"
+    repo.mkdir()
+    git(repo, "init", "--bare")
+    monkeypatch.setattr(schemastore_pr, "FORK_URL", str(repo))
+    monkeypatch.setattr(schemastore_pr, "find_open_pr", lambda: None)
+    return repo
+
+
 def test_schema_source_exists(schemastore_pr):
     assert schemastore_pr.SCHEMA_SOURCE.is_file()
 
@@ -155,3 +171,106 @@ def test_prepare_cli_reports_ready(
     clone_dir = str(tmp_path / "clone")
     schemastore_pr.main(["prepare", "--tag", "v0.2.0", "--clone-dir", clone_dir])
     assert output.read_text() == "ready=true\n"
+
+
+def test_compare_url(schemastore_pr):
+    url = urlsplit(schemastore_pr.compare_url("v0.2.0"))
+    assert url.netloc == "github.com"
+    assert url.path == (
+        "/SchemaStore/schemastore/compare/master...nat-n:update-partial-poe"
+    )
+    query = parse_qs(url.query)
+    assert query["quick_pull"] == ["1"]
+    assert query["title"] == ["Update partial-poe.json for poethepoet v0.2.0"]
+    body = query["body"][0]
+    repo = "https://github.com/nat-n/poethepoet"
+    assert f"{repo}/releases/tag/v0.2.0" in body
+    assert f"{repo}/blob/v0.2.0/docs/_static/partial-poe.json" in body
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        ([{"html_url": "https://example.test/pr/1"}], "https://example.test/pr/1"),
+        ([], None),
+    ],
+)
+def test_find_open_pr(schemastore_pr, monkeypatch, response, expected):
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append(request)
+        return io.BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setattr(schemastore_pr, "urlopen", fake_urlopen)
+    assert schemastore_pr.find_open_pr() == expected
+
+    url = urlsplit(requests[0].full_url)
+    assert url.netloc + url.path == (
+        "api.github.com/repos/SchemaStore/schemastore/pulls"
+    )
+    assert parse_qs(url.query) == {
+        "head": ["nat-n:update-partial-poe"],
+        "state": ["open"],
+    }
+    assert requests[0].get_header("Authorization") == "Bearer test-token"
+
+
+def test_find_open_pr_returns_none_on_error(schemastore_pr, monkeypatch):
+    def fail(*args, **kwargs):
+        raise URLError("offline")
+
+    monkeypatch.setattr(schemastore_pr, "urlopen", fail)
+    assert schemastore_pr.find_open_pr() is None
+
+
+def test_publish_pushes_and_links(
+    schemastore_pr, upstream, source_schema, fork, tmp_path, capsys
+):
+    clone_dir = tmp_path / "clone"
+    schemastore_pr.prepare("v0.2.0", clone_dir)
+    schemastore_pr.publish("v0.2.0", clone_dir)
+    assert git(fork, "rev-parse", "update-partial-poe") == (
+        git(clone_dir, "rev-parse", "HEAD")
+    )
+    assert schemastore_pr.compare_url("v0.2.0") in capsys.readouterr().out
+
+
+def test_publish_links_existing_pr(
+    schemastore_pr, upstream, source_schema, fork, tmp_path, monkeypatch, capsys
+):
+    pr_url = "https://example.test/pr/1"
+    monkeypatch.setattr(schemastore_pr, "find_open_pr", lambda: pr_url)
+    clone_dir = tmp_path / "clone"
+    schemastore_pr.prepare("v0.2.0", clone_dir)
+    schemastore_pr.publish("v0.2.0", clone_dir)
+    output = capsys.readouterr().out
+    assert pr_url in output
+    assert "Update partial-poe.json for poethepoet v0.2.0" in output
+    assert schemastore_pr.compare_url("v0.2.0") not in output
+
+
+def test_publish_replaces_older_branch(
+    schemastore_pr, upstream, source_schema, fork, tmp_path
+):
+    schemastore_pr.prepare("v0.2.0", tmp_path / "clone_1")
+    schemastore_pr.publish("v0.2.0", tmp_path / "clone_1")
+    source_schema.write_text('{"type": "object", "title": "newer"}')
+    schemastore_pr.prepare("v0.3.0", tmp_path / "clone_2")
+    schemastore_pr.publish("v0.3.0", tmp_path / "clone_2")
+    assert git(fork, "rev-parse", "update-partial-poe") == (
+        git(tmp_path / "clone_2", "rev-parse", "HEAD")
+    )
+
+
+def test_publish_dry_run_does_not_push(
+    schemastore_pr, upstream, source_schema, fork, tmp_path, capsys
+):
+    clone_dir = str(tmp_path / "clone")
+    schemastore_pr.main(["prepare", "--tag", "v0.2.0", "--clone-dir", clone_dir])
+    schemastore_pr.main(
+        ["publish", "--tag", "v0.2.0", "--clone-dir", clone_dir, "--dry-run"]
+    )
+    assert git(fork, "branch", "--list") == ""
+    assert schemastore_pr.compare_url("v0.2.0") in capsys.readouterr().out
