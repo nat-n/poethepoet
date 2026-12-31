@@ -828,6 +828,59 @@ def test_expr_method_call_on_undefined_name(run_poe):
     )
 
 
+def test_expr_arg_in_dict_comprehension_value(temp_pyproject, run_poe):
+    """
+    An arg referenced in the value of a dict comprehension is resolved, just like one
+    referenced in its key
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.show]
+        expr = "{prefix + key: key + suffix for key in 'ab'}"
+        args = ["prefix", "suffix"]
+        """)
+    result = run_poe("show", "--prefix=x", "--suffix=y", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == "{'xa': 'ay', 'xb': 'by'}\n"
+    assert result.stderr == ""
+
+
+def test_expr_undefined_name_in_dict_comprehension_value(temp_pyproject, run_poe):
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.show]
+        expr = "{key: _nope for key in 'ab'}"
+        """)
+    result = run_poe("show", cwd=project_path)
+    assert result.code == 1
+    assert "Error: Invalid variable reference in expr: _nope" in result.capture
+
+
+@pytest.mark.parametrize(
+    ("expr", "expected_output"),
+    [
+        # every kind of lambda parameter is scoped to the lambda
+        pytest.param(
+            "(lambda first, /, *rest, sep, **extra: sep.join([first, *rest, *extra]))"
+            "('a', 'b', sep=joiner, c=1)",
+            "a-b-c\n",
+            id="parameter_kinds",
+        ),
+        # a parameter default is evaluated outside of the lambda, so may be an arg
+        pytest.param("(lambda sep=joiner: sep * 2)()", "--\n", id="default"),
+        pytest.param("(lambda *, sep=joiner: sep * 2)()", "--\n", id="kwonly_default"),
+    ],
+)
+def test_expr_lambda_parameters(temp_pyproject, run_poe, expr, expected_output):
+    project_path = temp_pyproject(f"""
+        [tool.poe.tasks.show]
+        expr = "{expr}"
+        args = ["joiner"]
+        """)
+    result = run_poe("show", "--joiner=-", cwd=project_path)
+    assert result.code == 0, result.capture + result.stderr
+    assert result.stdout == expected_output
+    assert result.stderr == ""
+
+
 def test_expr_unset_env_var_is_empty_string(temp_pyproject, run_poe):
     """
     An unset ${VAR} in expr content evaluates to an empty string value rather than
