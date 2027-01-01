@@ -508,6 +508,32 @@ def test_parallel_prefix_stderr_nested_parallel(run_poe_subproc, temp_pyproject)
     assert "leaf | nested-err" in result.stderr
 
 
+def test_parallel_prefix_stderr_only_set_on_nested_parallel(
+    run_poe_subproc, temp_pyproject
+):
+    """
+    Only the outermost parallel task reads the output of subtasks, so setting
+    prefix_stderr on a nested one has no effect, and must not lose its stderr.
+    """
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.outer]
+            parallel = ["inner"]
+
+            [tool.poe.tasks.inner]
+            parallel = ["leaf"]
+            prefix_stderr = true
+
+            [tool.poe.tasks.leaf]
+            shell = "import sys; print('out'); print('nested-err', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("outer", cwd=project_path)
+    assert result.code == 0
+    assert "leaf | out" in result.stdout
+    assert "nested-err" in result.stderr
+    assert "leaf | nested-err" not in result.stderr
+
+
 def test_parallel_prefix_stderr_captured_subtask_large_stderr(
     run_poe_subproc, temp_pyproject
 ):
@@ -527,9 +553,14 @@ def test_parallel_prefix_stderr_captured_subtask_large_stderr(
     assert "loud | " not in result.stderr
 
 
+@pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_parallel_prefix_stderr_one_stream_quiet_while_other_continues(
     run_poe_subproc, temp_pyproject
 ):
+    """
+    Poe stops reading a stream once it goes quiet after the subtask exits, which must
+    not cut short the other stream, if a process it left running still writes to it.
+    """
     project_path = temp_pyproject("""
             [tool.poe.tasks.split]
             parallel = ["one"]
@@ -537,21 +568,31 @@ def test_parallel_prefix_stderr_one_stream_quiet_while_other_continues(
 
             [tool.poe.tasks.one]
             shell = '''
-            import subprocess, sys
-            code = (
-                "import sys, time; "
-                "print('early-out', flush=True); "
-                "[(print(f'tick-{i}', file=sys.stderr, flush=True), time.sleep(0.1)) for i in range(6)]"
-            )
+            import subprocess, sys, time
+            from pathlib import Path
+
+            code = "\\n".join([
+                "import sys, time",
+                "from pathlib import Path",
+                "for index in range(20):",
+                "    print(f'tick-{index}', file=sys.stderr, flush=True)",
+                "    Path('started').touch()",
+                "    time.sleep(0.05)",
+            ])
+            print("early-out", flush=True)
             subprocess.Popen([sys.executable, "-c", code])
+            # Starting python can take longer than poe waits for more output
+            while not Path("started").exists():
+                time.sleep(0.01)
             '''
             interpreter = "python"
         """)
-    result = run_poe_subproc("split", cwd=project_path, timeout=10)
+    # The two python processes would clash over the coverage data file
+    result = run_poe_subproc("split", cwd=project_path, timeout=10, coverage=False)
     assert result.code == 0
     assert "one | early-out" in result.stdout
     assert "one | tick-0" in result.stderr
-    assert "one | tick-5" in result.stderr
+    assert "one | tick-19" in result.stderr
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=1)
