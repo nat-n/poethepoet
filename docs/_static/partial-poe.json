@@ -1006,7 +1006,7 @@
         },
         "prefix_stderr": {
           "default": false,
-          "description": "Also prefix each line of stderr from subtasks. Off by default, so stderr\nstays attached to the terminal and is written immediately. When enabled,\nstderr is line buffered and written to the same stream as prefixed stdout.",
+          "description": "Also prefix each line of stderr from subtasks. Off by default, so stderr\nstays attached to the terminal and is written immediately. When enabled,\nstderr is line buffered and written to stderr with the same prefix.",
           "type": "boolean"
         },
         "prefix_template": {
@@ -1149,7 +1149,7 @@
         },
         "prefix_stderr": {
           "default": false,
-          "description": "Also prefix each line of stderr from subtasks. Off by default, so stderr\nstays attached to the terminal and is written immediately. When enabled,\nstderr is line buffered and written to the same stream as prefixed stdout.",
+          "description": "Also prefix each line of stderr from subtasks. Off by default, so stderr\nstays attached to the terminal and is written immediately. When enabled,\nstderr is line buffered and written to stderr with the same prefix.",
           "type": "boolean"
         },
         "prefix_template": {

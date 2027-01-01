@@ -168,7 +168,7 @@ class PoeThePoet:
                 raise
             # Whatever was reading poe's output has stopped, e.g. head, so exit quietly
             # as if killed by SIGPIPE, as a task's own process would be
-            _discard_stdout()
+            _discard_output()
             return SIGPIPE_EXIT_STATUS
 
     async def _call(
@@ -476,14 +476,16 @@ def _is_broken_pipe(error: OSError) -> bool:
     )
 
 
-def _discard_stdout() -> None:
+def _discard_output() -> None:
     """
-    Point stdout at the null device, so that writing to it, including the flush on
-    exit, doesn't fail again once its pipe is broken.
+    Point stdout and stderr at the null device, so that writing to either,
+    including the flush on exit, doesn't fail again once a pipe is broken.
     """
     with suppress(OSError, ValueError):
         devnull = os.open(os.devnull, os.O_WRONLY)
         try:
-            os.dup2(devnull, sys.stdout.fileno())
+            for stream in (sys.stdout, sys.stderr):
+                with suppress(OSError, ValueError):
+                    os.dup2(devnull, stream.fileno())
         finally:
             os.close(devnull)

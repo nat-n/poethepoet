@@ -117,7 +117,7 @@ class ParallelTask(PoeTask):
         """
         Also prefix each line of stderr from subtasks. Off by default, so stderr
         stays attached to the terminal and is written immediately. When enabled,
-        stderr is line buffered and written to the same stream as prefixed stdout.
+        stderr is line buffered and written to stderr with the same prefix.
         """
 
         def validate(self):
@@ -423,8 +423,9 @@ class ParallelTask(PoeTask):
             )
             prefix = b""
 
-        write = sys.stdout.buffer.write
-        flush = sys.stdout.flush
+        output = sys.stderr if stream == "stderr" else sys.stdout
+        write = output.buffer.write
+        flush = output.flush
         if self.spec.options.output_mode == "buffer":
             buffered_lines: list[bytes] = []
             buffered_size = 0

@@ -408,8 +408,8 @@ def test_parallel_prefix_stderr_is_opt_in(run_poe_subproc, temp_pyproject):
     result = run_poe_subproc("noisy", cwd=project_path)
     assert result.code == 0
     assert "one | out" in result.stdout
-    assert "one | errline" in result.stdout
-    assert "errline" not in result.stderr
+    assert "errline" not in result.stdout
+    assert "one | errline" in result.stderr
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=1)
