@@ -111,6 +111,8 @@ class PoeThePoet:
             )
         )
 
+        # Config that was passed in is an alternative to loading it from a file
+        self._reread_config = config is None
         if isinstance(config, PoeConfig):
             self.config = config
             self.config._io = self.io
@@ -185,7 +187,9 @@ class PoeThePoet:
         should_display_help = hook is None and self.ui["help"] != Ellipsis
 
         try:
-            await self.config.load(target_path=self.ui["project_root"])
+            await self.config.load(
+                target_path=self.ui["project_root"], reread=self._reread_config
+            )
             # Discard any task specs created from previously loaded config
             self._task_specs = None
             self.io.configure(baseline=self.config.verbosity)

@@ -53,10 +53,7 @@ class PoeCommand(Command):
 
     def handle(self):
         poe = self.get_poe(self.application, self.io)
-        # Set -C to use poetry's project, even if POE_PROJECT_DIR is set
-        task_status = poe(
-            cli_args=("-C", str(self.poe_config.project_dir), *self._get_argv())
-        )
+        task_status = poe(cli_args=self._get_argv())
 
         if task_status:
             raise SystemExit(task_status)
