@@ -425,7 +425,7 @@ class ParallelTask(PoeTask):
         subtask_index: int,
         subproc: PoeProcess,
         stream: Literal["stdout", "stderr"] = "stdout",
-        prefix_format: str | Literal[False] | None = None,
+        prefix_format: str | None = None,
         color_start: str = "",
         color_end: str = "",
     ) -> None:
@@ -496,7 +496,7 @@ class ParallelTask(PoeTask):
         stream: Literal["stdout", "stderr"] = "stdout",
     ) -> AsyncIterator[bytes]:
         """
-        Yield subtask stdout one line at a time. A complete line is emitted whole; a
+        Yield subtask output one line at a time. A complete line is emitted whole; a
         line that reaches BUFFERED_STDOUT_LIMIT before its newline arrives is emitted in
         chunks, and thus wrapped with a line break inserted at each cut, so memory stays
         bounded and every yielded chunk ends in a newline except the final (EOF) tail.
