@@ -127,6 +127,52 @@ def test_project_type_is_detected_for_given_config(
     assert config.is_uv_project == (expected == "uv")
 
 
+def test_given_config_may_contain_tuples(tmp_path):
+    (tmp_path / "included.toml").write_text("""
+        [tool.poe.tasks]
+        from_file = "poe_test_echo"
+    """)
+    (tmp_path / "packaged.py").write_text(
+        "def tasks():\n    return {'tasks': {'from_script': 'poe_test_echo'}}\n"
+    )
+    config = PoeConfig(
+        cwd=tmp_path,
+        table={
+            "executor": "simple",
+            "include": ("included.toml",),
+            "include_script": ("packaged:tasks",),
+            "shell_interpreter": ("posix", "python"),
+        },
+    )
+    config.load_sync()
+    assert list(config.task_names) == ["from_file", "from_script"]
+    assert config.shell_interpreter == ("posix", "python")
+
+
+def test_config_that_was_not_loaded_is_read_for_each_call(
+    temp_pyproject, other_project, monkeypatch, capfd
+):
+    monkeypatch.delenv("POE_PROJECT_DIR", raising=False)
+    content = """
+        [tool.poe.tasks]
+        where.expr = "'main project'"
+        [tool.poe]
+    """
+    project = temp_pyproject(content + 'verbosity = "loud"')
+    poe = PoeThePoet(config=PoeConfig(cwd=project), output=StringIO())
+    assert poe(["where"]) == 1
+
+    temp_pyproject(content)
+    assert poe(["where"]) == 0
+    assert poe(["-C", str(other_project), "where"]) == 0
+    assert poe(["where"]) == 0
+    assert capfd.readouterr().out.splitlines() == [
+        "main project",
+        "other project",
+        "main project",
+    ]
+
+
 def test_already_loaded_config_is_not_read_again(loaded_config, temp_pyproject, capfd):
     config = loaded_config("""
         [tool.poe.tasks]

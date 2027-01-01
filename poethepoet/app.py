@@ -111,8 +111,6 @@ class PoeThePoet:
             )
         )
 
-        # Config that was passed in is an alternative to loading it from a file
-        self._reread_config = config is None
         if isinstance(config, PoeConfig):
             self.config = config
             self.config._io = self.io
@@ -120,6 +118,8 @@ class PoeThePoet:
             self.config = PoeConfig(
                 cwd=self.cwd, table=config, config_name=config_name, io=self.io
             )
+        # Config passed in with content is an alternative to loading it from a file
+        self._reread_config = not self.config.has_content
         self.io.configure(baseline=self.config.verbosity)
 
         self.ui = PoeUi(

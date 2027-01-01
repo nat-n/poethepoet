@@ -381,7 +381,7 @@ class ProjectConfig(ConfigPartition):
             #       => list[IncludeScriptItem]
             if include_script := config.get("include_script"):
                 config["include_script"] = []
-                if not isinstance(include_script, list):
+                if not isinstance(include_script, list | tuple):
                     include_script = [include_script]
                 for item in include_script:
                     if isinstance(item, str):
@@ -604,7 +604,7 @@ def _normalize_included_config_path(config: dict) -> dict:
     if includes := config.get("include"):
         if isinstance(includes, dict | str):
             includes = [includes]
-        if isinstance(includes, list):
+        if isinstance(includes, list | tuple):
             config["include"] = [
                 {"path": item} if isinstance(item, str) else item for item in includes
             ]

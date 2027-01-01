@@ -165,6 +165,26 @@ def test_directory_option_only_applies_to_one_call(
     ]
 
 
+def test_relative_cwd_is_not_affected_by_changing_directory(
+    temp_pyproject, other_project, monkeypatch, capfd
+):
+    monkeypatch.delenv("POE_PROJECT_DIR", raising=False)
+    project = temp_pyproject("""
+        [tool.poe.tasks]
+        where.expr = "'main project'"
+    """)
+    (other_project / "pyproject.toml").write_text("""
+        [tool.poe.tasks]
+        where.expr = "'other project'"
+    """)
+    monkeypatch.chdir(project)
+    poe_app = PoeThePoet(cwd=".", output=StringIO())
+    assert poe_app(["where"]) == 0
+    monkeypatch.chdir(other_project)
+    assert poe_app(["where"]) == 0
+    assert capfd.readouterr().out.splitlines() == ["main project", "main project"]
+
+
 def test_include_script_results_are_not_shared_between_projects(
     temp_pyproject, other_project, poe_app, capfd
 ):

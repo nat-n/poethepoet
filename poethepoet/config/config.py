@@ -79,7 +79,7 @@ class PoeConfig:
             else:
                 self._config_filenames = tuple(config_name)
 
-        self._cwd = Path.cwd() if cwd is None else Path(cwd)
+        self._cwd = Path(cwd or ".").absolute()
         self._project_dir = self._cwd
         self._is_given = table is not None
         if table is not None:
@@ -205,7 +205,7 @@ class PoeConfig:
     @property
     def shell_interpreter(self) -> tuple[str, ...]:
         raw_value = self._project_config.options.shell_interpreter
-        if isinstance(raw_value, list):
+        if isinstance(raw_value, list | tuple):
             return tuple(raw_value)
         return (raw_value,)
 
@@ -256,6 +256,13 @@ class PoeConfig:
         )
 
     @property
+    def has_content(self) -> bool:
+        """
+        Whether the project config was given, or has been read from a file.
+        """
+        return self._source is not None
+
+    @property
     def project_dir(self) -> Path:
         return self._project_dir
 
@@ -275,7 +282,8 @@ class PoeConfig:
         reread: bool = True,
     ):
         """
-        target_path is the path to a file or directory for loading config
+        target_path is the path to a file or directory for loading config. It only
+        applies to this call, otherwise config is searched for from the original cwd
         If strict is false then some errors in the config structure are tolerated
         If reread is false then a project config file that was already read is not read
         again, but its content is still validated, and its includes are loaded again
