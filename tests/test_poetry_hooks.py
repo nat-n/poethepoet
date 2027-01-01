@@ -525,3 +525,38 @@ def test_real_poetry_applies_included_env_once(
     assert result.code == 0, result
     lines = result.stdout.splitlines()
     assert [line for line in lines if not line.startswith("Poe =>")] == expected
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("executor", "expected"),
+    [
+        ("", "poetry"),
+        ('executor = "auto"', "poetry"),
+        ('executor = {type = "auto"}', "poetry"),
+        ('executor = "simple"', "simple"),
+    ],
+    ids=["unset", "auto", "auto_table", "simple"],
+)
+def test_real_poetry_plugin_defaults_to_poetry_executor(
+    run_poetry_2, temp_pyproject, executor, expected
+):
+    # Before poetry.lock exists nothing here identifies a poetry project, so elsewhere
+    # auto would pick uv if it's available
+    project = temp_pyproject(f"""
+        [build-system]
+        requires = ["hatchling"]
+        build-backend = "hatchling.build"
+        [project]
+        name = "executor-test"
+        version = "0.1.0"
+        requires-python = ">=3.11"
+        [tool.poe]
+        {executor}
+        [tool.poe.tasks.show]
+        expr = "os.environ.get('POE_ACTIVE')"
+        imports = ["os"]
+    """)
+    (project / "uv.lock").touch()
+    result = run_poetry_2(["poe", "show"], cwd=project)
+    assert result.stdout.splitlines()[-1:] == [expected], result

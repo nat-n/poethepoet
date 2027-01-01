@@ -188,6 +188,13 @@ class PoetryPlugin(ApplicationPlugin):
 
         poe_config = PoeConfig(cwd=pyproject_dir)
         poe_config.load_sync(strict=False)
+
+        # Auto could still miss that this is a poetry project, or that poetry is
+        # available, for example if poetry isn't on the PATH
+        poe_options = cast("dict[str, Any]", poe_config._project_config.poe_options)
+        if poe_options.get("executor", "auto") in ("auto", {"type": "auto"}):
+            poe_options["executor"] = "poetry"
+
         return poe_config
 
     def _validate_command_prefix(self, command_prefix: str):

@@ -38,6 +38,9 @@ And the poe documentation can be viewed via:
 
   poetry poe
 
+Tasks run via the plugin use the poetry executor, unless your project configures a
+:ref:`different executor<Configure the executor>`.
+
 It is also possible to modify this behavior, to either have a different command prefix
 or none at all by setting the :toml:`poetry_command` global option in your
 pyproject.toml like so:
