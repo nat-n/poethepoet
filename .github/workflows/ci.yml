@@ -155,6 +155,15 @@ jobs:
             https://api.github.com/repos/nat-n/homebrew-poethepoet/actions/workflows/71211730/dispatches \
             -d '{"ref":"main", "inputs":{}}'
 
+  schemastore-pr:
+    name: Update SchemaStore
+    needs: [pypi-publish]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/schemastore.yml
+    secrets:
+      PUSH_TO_SCHEMASTORE_FORK: ${{ secrets.PUSH_TO_SCHEMASTORE_FORK }}
+
   github-release:
     name: >-
       Sign the Python 🐍 distribution 📦 with Sigstore and upload them to GitHub Release
