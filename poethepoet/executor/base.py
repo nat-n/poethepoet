@@ -72,11 +72,12 @@ class PoeProcess:
         Wait for the subprocess to exit and return its return code, without waiting
         for any processes it started that may still hold its output open.
         """
-        if sys.version_info >= (3, 13):
+        # Before python 3.13.15 and 3.14.7, wait() also waits for the subprocess's pipes
+        # to close (see gh-119710)
+        if (3, 13, 15) <= sys.version_info < (3, 14) or sys.version_info >= (3, 14, 7):
             return await self._process.wait()
 
-        # Before python 3.13, wait() also waits for the subprocess's pipes to close
-        # (see gh-119710), so watch for the return code being set on exit as well
+        # Watch for the return code being set on exit as well
         wait_task = asyncio.ensure_future(self._process.wait())
         try:
             while (returncode := self._process.returncode) is None:
