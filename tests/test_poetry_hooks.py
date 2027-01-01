@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 
@@ -560,3 +562,42 @@ def test_real_poetry_plugin_defaults_to_poetry_executor(
     (project / "uv.lock").touch()
     result = run_poetry_2(["poe", "show"], cwd=project)
     assert result.stdout.splitlines()[-1:] == [expected], result
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("runner", ["run_poetry_1", "run_poetry_2"])
+@pytest.mark.parametrize("create", [True, False])
+def test_real_poetry_task_creates_missing_virtualenv(
+    request, runner, temp_pyproject, create
+):
+    """
+    Poetry creates the virtualenv if necessary, as for `poetry run`, unless configured
+    not to. Otherwise a task like `poetry install` would install to poetry's python.
+    """
+    run_poetry = request.getfixturevalue(runner)
+    project = temp_pyproject("""
+        [tool.poetry]
+        name = "virtualenv-test"
+        version = "0.1.0"
+        description = ""
+        authors = []
+        [tool.poetry.dependencies]
+        python = ">=3.11"
+        [tool.poe.tasks.show]
+        expr = "sys.prefix"
+        imports = ["sys"]
+    """)
+    (project / "poetry.toml").write_text(f"""
+        [virtualenvs]
+        in-project = true
+        create = {str(create).lower()}
+    """)
+    # Poetry would use an active environment instead of creating one
+    result = run_poetry(
+        ["poe", "show"], cwd=project, env={"VIRTUAL_ENV": None, "CONDA_PREFIX": None}
+    )
+    assert result.code == 0, result
+    venv_path = (project / ".venv").resolve()
+    assert venv_path.is_dir() == create
+    task_prefix = Path(result.stdout.splitlines()[-1]).resolve()
+    assert (task_prefix == venv_path) == create
