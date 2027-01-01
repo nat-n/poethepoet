@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 
@@ -484,3 +486,118 @@ def test_real_poetry_plugin_ignores_project_dir_env_var(
     assert result.code == 0, result
     lines = result.stdout.splitlines()
     assert [line for line in lines if line.startswith(("task", "hook"))] == expected
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("runner", ["run_poetry_1", "run_poetry_2"])
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (["version", "--short"], ["x:lib", "0.1.0", "x:lib"]),
+        (["poe", "show"], ["x:lib"]),
+    ],
+    ids=["hooks", "poe_command"],
+)
+def test_real_poetry_applies_included_env_once(
+    request, runner, temp_pyproject, command, expected
+):
+    run_poetry = request.getfixturevalue(runner)
+    project = temp_pyproject("""
+        [tool.poetry]
+        name = "included-env"
+        version = "0.1.0"
+        description = ""
+        authors = []
+        [tool.poetry.dependencies]
+        python = ">=3.11"
+        [tool.poe]
+        executor = "simple"
+        include = "included.toml"
+        [tool.poe.poetry_hooks]
+        pre_version = "show"
+        post_version = "show"
+    """)
+    (project / "included.toml").write_text("""
+        [tool.poe]
+        env = {LIBS = "${LIBS}:lib"}
+        [tool.poe.tasks.show]
+        expr = "${LIBS}"
+    """)
+    result = run_poetry(command, cwd=project, env={"LIBS": "x"})
+    assert result.code == 0, result
+    lines = result.stdout.splitlines()
+    assert [line for line in lines if not line.startswith("Poe =>")] == expected
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("executor", "expected"),
+    [
+        ("", "poetry"),
+        ('executor = "auto"', "poetry"),
+        ('executor = {type = "auto"}', "poetry"),
+        ('executor = "simple"', "simple"),
+    ],
+    ids=["unset", "auto", "auto_table", "simple"],
+)
+def test_real_poetry_plugin_defaults_to_poetry_executor(
+    run_poetry_2, temp_pyproject, executor, expected
+):
+    # Before poetry.lock exists nothing here identifies a poetry project, so elsewhere
+    # auto would pick uv if it's available
+    project = temp_pyproject(f"""
+        [build-system]
+        requires = ["hatchling"]
+        build-backend = "hatchling.build"
+        [project]
+        name = "executor-test"
+        version = "0.1.0"
+        requires-python = ">=3.11"
+        [tool.poe]
+        {executor}
+        [tool.poe.tasks.show]
+        expr = "os.environ.get('POE_ACTIVE')"
+        imports = ["os"]
+    """)
+    (project / "uv.lock").touch()
+    result = run_poetry_2(["poe", "show"], cwd=project)
+    assert result.stdout.splitlines()[-1:] == [expected], result
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("runner", ["run_poetry_1", "run_poetry_2"])
+@pytest.mark.parametrize("create", [True, False])
+def test_real_poetry_task_creates_missing_virtualenv(
+    request, runner, temp_pyproject, create
+):
+    """
+    Poetry creates the virtualenv if necessary, as for `poetry run`, unless configured
+    not to. Otherwise a task like `poetry install` would install to poetry's python.
+    """
+    run_poetry = request.getfixturevalue(runner)
+    project = temp_pyproject("""
+        [tool.poetry]
+        name = "virtualenv-test"
+        version = "0.1.0"
+        description = ""
+        authors = []
+        [tool.poetry.dependencies]
+        python = ">=3.11"
+        [tool.poe.tasks.show]
+        expr = "sys.prefix"
+        imports = ["sys"]
+    """)
+    (project / "poetry.toml").write_text(f"""
+        [virtualenvs]
+        in-project = true
+        create = {str(create).lower()}
+    """)
+    # Poetry would use an active environment instead of creating one
+    result = run_poetry(
+        ["poe", "show"], cwd=project, env={"VIRTUAL_ENV": None, "CONDA_PREFIX": None}
+    )
+    assert result.code == 0, result
+    venv_path = (project / ".venv").resolve()
+    assert venv_path.is_dir() == create
+    task_prefix = Path(result.stdout.splitlines()[-1]).resolve()
+    assert (task_prefix == venv_path) == create

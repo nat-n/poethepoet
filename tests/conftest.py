@@ -391,15 +391,25 @@ def run_poetry(use_venv, poe_project_path, version):
     def run_poetry(
         args: list[str],
         cwd: Path | str,
-        env: dict[str, str] | None = None,
+        env: dict[str, str | None] | None = None,
     ):
+        """
+        Run poetry with the given env vars, where None means the variable is unset
+        """
         venv = Virtualenv(venv_location)
+        env_vars = {**os.environ, **(env or {})}
+        unset_vars = [name for name, value in env_vars.items() if value is None]
+        poetry_env = venv.get_env_vars(
+            {name: value for name, value in env_vars.items() if value is not None}
+        )
+        for name in unset_vars:
+            poetry_env.pop(name, None)
 
         cmd = (venv.resolve_executable("python"), "-m", "poetry", *args)
         print("Poetry cmd:", cmd[0])
         poetry_proc = Popen(
             cmd,
-            env=venv.get_env_vars({**os.environ, **(env or {})}),
+            env=poetry_env,
             stdout=PIPE,
             stderr=PIPE,
             cwd=cwd,

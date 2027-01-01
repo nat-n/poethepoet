@@ -53,10 +53,7 @@ class PoeCommand(Command):
 
     def handle(self):
         poe = self.get_poe(self.application, self.io)
-        # Set -C to use poetry's project, even if POE_PROJECT_DIR is set
-        task_status = poe(
-            cli_args=("-C", str(self.poe_config.project_dir), *self._get_argv())
-        )
+        task_status = poe(cli_args=self._get_argv())
 
         if task_status:
             raise SystemExit(task_status)
@@ -68,9 +65,20 @@ class PoeCommand(Command):
         from .app import PoeThePoet
 
         try:
+            import shutil
+
             from poetry.utils.env import EnvManager
 
-            poetry_env_path = EnvManager(application.poetry).get().path
+            poetry_env = EnvManager(application.poetry).get()
+            poetry_env_path = poetry_env.path
+            if (
+                not poetry_env.is_venv()
+                and application.poetry.config.get("virtualenvs.create")
+                and shutil.which("poetry")
+            ):
+                # There's no virtualenv yet, so this is just the python that poetry
+                # would create one from. Leave it to the executor to use poetry run.
+                poetry_env_path = None
         except:  # noqa: E722
             poetry_env_path = None
 
@@ -191,6 +199,13 @@ class PoetryPlugin(ApplicationPlugin):
 
         poe_config = PoeConfig(cwd=pyproject_dir)
         poe_config.load_sync(strict=False)
+
+        # Auto could still miss that this is a poetry project, or that poetry is
+        # available, for example if poetry isn't on the PATH
+        poe_options = cast("dict[str, Any]", poe_config._project_config.poe_options)
+        if poe_options.get("executor", "auto") in ("auto", {"type": "auto"}):
+            poe_options["executor"] = "poetry"
+
         return poe_config
 
     def _validate_command_prefix(self, command_prefix: str):

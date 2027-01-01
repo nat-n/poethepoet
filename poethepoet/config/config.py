@@ -41,11 +41,27 @@ class PoeConfig:
         "poe_tasks.json",
     )
     """
+    The directory to search for config from, if no path is given when loading it
+    """
+    _cwd: Path
+    """
+    The content of the project config, and the path it was read from
+    """
+    _source: tuple[Mapping[str, Any], Path] | None = None
+    """
+    Whether the config was given as a table, instead of being loaded from a file
+    """
+    _is_given: bool
+    """
+    The content of any pyproject.toml in the project directory of a given config
+    """
+    _given_project_pyproject: Mapping[str, Any] | None = None
+    """
     The parent directory of the project config file
     """
     _project_dir: Path
     """
-    A global cache of raw configs derived from task packages
+    A global cache of raw configs derived from task packages, for each project
     """
     _packaged_config_cache: dict[tuple[str, ...], dict] = {}
     _tasks: Mapping[str, TaskConfig] = {}
@@ -63,7 +79,15 @@ class PoeConfig:
             else:
                 self._config_filenames = tuple(config_name)
 
-        self._project_dir = Path.cwd() if cwd is None else Path(cwd)
+        self._cwd = Path(cwd or ".").absolute()
+        self._project_dir = self._cwd
+        self._is_given = table is not None
+        if table is not None:
+            # There's no file, but other paths are resolved relative to its parent
+            self._source = (
+                {"tool": {"poe": table}},
+                self._cwd.resolve() / "<given config>",
+            )
         self._project_config = ProjectConfig(
             {"tool.poe": table or {}}, path=self._project_dir, strict=False
         )
@@ -181,35 +205,62 @@ class PoeConfig:
     @property
     def shell_interpreter(self) -> tuple[str, ...]:
         raw_value = self._project_config.options.shell_interpreter
-        if isinstance(raw_value, list):
+        if isinstance(raw_value, list | tuple):
             return tuple(raw_value)
         return (raw_value,)
 
     @property
     def verbosity(self) -> int:
-        return self._project_config.get("verbosity", 0)
+        # This is used before the config is validated
+        verbosity = self._project_config.get("verbosity", 0)
+        return verbosity if isinstance(verbosity, int) else 0
+
+    @property
+    def _pyproject(self) -> Mapping[str, Any]:
+        """
+        The content of the project's pyproject.toml, for detecting the type of project.
+        This is empty if the config was loaded from some other file.
+        """
+        if self._project_config.path.name == "pyproject.toml":
+            return self._project_config.full_config
+        if not self._is_given:
+            return {}
+        if self._given_project_pyproject is None:
+            pyproject = PoeConfigFile(self._project_dir / "pyproject.toml")
+            self._given_project_pyproject = pyproject.load() or {}
+        return self._given_project_pyproject
+
+    def _get_pyproject_table(self, name: str) -> Mapping[str, Any]:
+        table = self._pyproject.get(name)
+        return table if isinstance(table, Mapping) else {}
 
     @property
     def is_poetry_project(self) -> bool:
-        full_config = self._project_config.full_config
-        return self._project_config.path.name == "pyproject.toml" and (
-            "poetry" in full_config.get("tool", {})
+        return bool(self._pyproject) and (
+            "poetry" in self._get_pyproject_table("tool")
             # Fallbacks required to work out of the box with some poetry 2.0 projects
             or (
-                full_config.get("build-system", {}).get("build-backend", "")
+                self._get_pyproject_table("build-system").get("build-backend")
                 == "poetry.core.masonry.api"
             )
-            or self._project_config.path.parent.joinpath("poetry.lock").is_file()
+            or self._project_dir.joinpath("poetry.lock").is_file()
         )
 
     @property
     def is_uv_project(self) -> bool:
         # Note: That it can happen that a uv managed project has no uv config
         #       In this case, this check would fail.
-        return self._project_config.path.name == "pyproject.toml" and (
-            "uv" in self._project_config.full_config.get("tool", {})
-            or self._project_config.path.parent.joinpath("uv.lock").is_file()
+        return bool(self._pyproject) and (
+            "uv" in self._get_pyproject_table("tool")
+            or self._project_dir.joinpath("uv.lock").is_file()
         )
+
+    @property
+    def has_content(self) -> bool:
+        """
+        Whether the project config was given, or has been read from a file.
+        """
+        return self._source is not None
 
     @property
     def project_dir(self) -> Path:
@@ -224,63 +275,84 @@ class PoeConfig:
 
         return run_async(self.load(target_path=target_path, strict=strict))
 
-    async def load(self, target_path: Path | str | None = None, strict: bool = True):
+    async def load(
+        self,
+        target_path: Path | str | None = None,
+        strict: bool = True,
+        reread: bool = True,
+    ):
         """
-        target_path is the path to a file or directory for loading config
+        target_path is the path to a file or directory for loading config. It only
+        applies to this call, otherwise config is searched for from the original cwd
         If strict is false then some errors in the config structure are tolerated
+        If reread is false then a project config file that was already read is not read
+        again, but its content is still validated, and its includes are loaded again
+
+        This may be called repeatedly, in which case the previous config is replaced,
+        unless no config file can be read. Config given as a table is always used
+        instead of looking for a project config file.
         """
 
+        if self._source is None or (reread and not self._is_given):
+            self._source = self._read_project_config(target_path)
+        config_content, config_path = self._source
+        self._project_dir = config_path.parent
+
+        # Discard everything derived from a previously loaded project config
+        self._included_config = []
+        self._packaged_config = []
+        self._tasks = {}
+        self._given_project_pyproject = None
+
+        try:
+            self._project_config = ProjectConfig(
+                config_content,
+                path=config_path,
+                project_dir=self._project_dir,
+                strict=strict,
+            )
+        except ConfigValidationError:
+            # Try again to load Config with minimal validation so we can still
+            # display the task list alongside the error
+            self._project_config = ProjectConfig(
+                config_content,
+                path=config_path,
+                project_dir=self._project_dir,
+                strict=False,
+            )
+            raise
+
+        self._load_includes(strict=strict)
+        await self._load_packages(strict=strict)
+
+    def _read_project_config(
+        self, target_path: Path | str | None
+    ) -> tuple[Mapping[str, Any], Path]:
+        """
+        Find the project config file, and return its content and path.
+        """
         for config_file in PoeConfigFile.find_config_files(
-            target_path=Path(target_path or self._project_dir),
+            target_path=Path(target_path or self._cwd),
             filenames=self._config_filenames,
             search_parent=not target_path,
         ):
-            config_file.load()
+            config_content = config_file.load()
 
             if config_file.error:
                 raise config_file.error
 
             if config_file.is_valid:
-                self._project_dir = config_file.path.parent
-
-                config_content = config_file.load()
                 if not config_content:
                     raise ConfigValidationError(
                         f"Config file at {config_file.path} is empty or invalid",
                         filename=str(config_file.path),
-                    ) from config_file.error
-
-                try:
-                    self._project_config = ProjectConfig(
-                        config_content,
-                        path=config_file.path,
-                        project_dir=self._project_dir,
-                        strict=strict,
                     )
-                except ConfigValidationError:
-                    # Try again to load Config with minimal validation so we can still
-                    # display the task list alongside the error
-                    self._project_config = ProjectConfig(
-                        config_content,
-                        path=config_file.path,
-                        project_dir=self._project_dir,
-                        strict=False,
-                    )
-                    raise
+                return config_content, config_file.path
 
-                break
-
-        else:
-            if target_path is not None:
-                raise PoeException(
-                    f"No poe configuration found from location {target_path}"
-                )
-            raise PoeException(
-                f"No poe configuration found from location {self._project_dir}"
-            )
-
-        self._load_includes(strict=strict)
-        await self._load_packages(strict=strict)
+        raise PoeException(
+            "No poe configuration found from location "
+            f"{self._cwd if target_path is None else target_path}"
+        )
 
     async def _load_packages(self, strict: bool = True):
         if not self._project_config.options.include_script:
@@ -302,8 +374,10 @@ class PoeConfig:
             raise PoeException("Invalid configuration for include_script") from error
 
         invocation = ("$include_script$", include_script["script"])
+        # The same reference may resolve to a different script in another project
+        cache_key = (str(self._project_dir), *invocation)
 
-        if invocation not in self._packaged_config_cache:
+        if cache_key not in self._packaged_config_cache:
             from ..context import InitializationContext
             from ..env.task_env import TaskEnv
             from ..io import PoeIO
@@ -387,10 +461,10 @@ class PoeConfig:
                 )
                 return
 
-            self._packaged_config_cache[invocation] = parsed_result
+            self._packaged_config_cache[cache_key] = parsed_result
 
         try:
-            config_json = dict(self._packaged_config_cache[invocation])
+            config_json = dict(self._packaged_config_cache[cache_key])
             config_path = Path(
                 config_json.pop("config_path", self._project_config.path)
             )
