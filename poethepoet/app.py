@@ -34,7 +34,7 @@ class PoeThePoet:
     :type cwd: Path, optional
 
     :param config:
-        Either a dictionary with the same schema as a pyproject.toml file, or a
+        Either a dictionary with the same schema as the ``tool.poe`` table, or a
         `PoeConfig <https://github.com/nat-n/poethepoet/blob/main/poethepoet/config/config.py>`_
         object to use as an alternative to loading config from a file.
     :type config: dict | PoeConfig, optional
@@ -134,13 +134,18 @@ class PoeThePoet:
             A sequence of command line arguments to pass to poe (i.e. sys.argv[1:])
         """
 
-        self.ui.parse_args(cli_args)
+        verbosity_offset = self.io._verbosity_offset
+        try:
+            self.ui.parse_args(cli_args)
 
-        if self.ui["version"]:
-            self.ui.print_version()
-            return 0
+            if self.ui["version"]:
+                self.ui.print_version()
+                return 0
 
-        return self._invoke(self._call())
+            return self._invoke(self._call())
+        finally:
+            # Verbosity flags only apply to this call
+            self.io._verbosity_offset = verbosity_offset
 
     def run_poetry_hook(self, name: str, args: Sequence[str] = ()) -> int:
         """

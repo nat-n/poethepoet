@@ -1,6 +1,6 @@
 """
-Tests for one app instance loading its config more than once, as happens when it is
-called repeatedly from python, or for each hook or task run by the poetry plugin.
+Tests for calling one app instance more than once from python. Its config is loaded for
+each call, as it also is for each hook or task run by the poetry plugin.
 """
 
 from io import StringIO
@@ -177,3 +177,26 @@ def test_include_script_results_are_not_shared_between_projects(
     assert poe_app(["where"]) == 0
     assert poe_app(["-C", str(other_project), "where"]) == 0
     assert capfd.readouterr().out == "main project\nother project\n"
+
+
+def test_verbosity_flags_only_apply_to_one_call(temp_pyproject, poe_app):
+    temp_pyproject("""
+        [tool.poe.tasks]
+        greet = "poe_test_echo hi"
+    """)
+
+    def get_verbosity_output(*flags: str) -> str:
+        poe_app.io.output.seek(0)
+        poe_app.io.output.truncate()
+        assert poe_app([*flags, "greet"]) == 0
+        return poe_app.io.output.getvalue()
+
+    default_output = get_verbosity_output()
+    assert default_output == "Poe => poe_test_echo hi\n"
+    assert get_verbosity_output("-q") == ""
+    assert get_verbosity_output() == default_output
+
+    # Verbosity set from python applies to every call, and takes precedence over flags
+    poe_app.modify_verbosity(-1)
+    assert get_verbosity_output("-v") == ""
+    assert get_verbosity_output() == ""
