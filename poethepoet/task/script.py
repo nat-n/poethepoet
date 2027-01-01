@@ -188,7 +188,7 @@ class ScriptTask(PoeTask):
         executor = self._get_executor(
             context,
             env,
-            task_state=task_state,
+            pipe_stderr=task_state.streams_stderr,
             delegate_dry_run=has_dry_run_ref,
             resolve_python=True,
         )
@@ -245,7 +245,7 @@ class ScriptTask(PoeTask):
         self._print_action(action_summary, context.dry)
 
         executor = self._get_executor(
-            context, env, task_state=task_state, resolve_python=True
+            context, env, pipe_stderr=task_state.streams_stderr, resolve_python=True
         )
         process = await executor.execute(
             cmd, use_exec=self.spec.options.get("use_exec", False)

@@ -117,7 +117,7 @@ class CmdTask(PoeTask):
 
         working_dir = self.get_working_dir(env)
         executor = self._get_executor(
-            context, env, task_state=task_state, working_dir=working_dir
+            context, env, pipe_stderr=task_state.streams_stderr, working_dir=working_dir
         )
 
         if self._content_uses_extra_args():

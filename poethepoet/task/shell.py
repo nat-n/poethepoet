@@ -94,7 +94,7 @@ class ShellTask(PoeTask):
         executor = self._get_executor(
             context,
             env,
-            task_state=task_state,
+            pipe_stderr=task_state.streams_stderr,
             resolve_python=interpreter_cmd == ["python"],
         )
         process = await executor.execute(interpreter_cmd, input=content.encode())

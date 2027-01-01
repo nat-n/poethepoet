@@ -1473,40 +1473,43 @@ def test_parallel_does_not_wait_for_output_held_open_by_a_detached_process(
     assert "held[0] | started" in result.output_lines
 
 
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
 def test_parallel_task_exits_quietly_when_its_output_is_closed(
-    run_poe_subproc_handle, temp_pyproject
+    run_poe_subproc_handle, temp_pyproject, stream
 ):
     """
     When whatever is reading poe's output stops, e.g. head, poe stops the subtasks
     and exits as if killed by SIGPIPE, rather than crashing or hanging.
     """
-    project_path = temp_pyproject("""
+    project_path = temp_pyproject(f"""
         [tool.poe.tasks.chatty]
+        prefix_stderr = true
         parallel = [
-          { interpreter = "python", shell = '''
-        import os
+          {{ interpreter = "python", shell = '''
+        import os, sys
         try:
             while True:
-                print("chat", flush=True)
+                print("chat", file=sys.{stream}, flush=True)
         except BaseException:
             os._exit(1)
-        ''' },
+        ''' }},
         ]
         """)
 
     handle = run_poe_subproc_handle("chatty", cwd=str(project_path))
     try:
-        assert handle.process.stdout.readline().rstrip() == b"chatty[0] | chat"
-        handle.process.stdout.close()
+        output = getattr(handle.process, stream)
+        assert output.readline().rstrip() == b"chatty[0] | chat"
+        output.close()
         exit_code = handle.process.wait(timeout=30)
     finally:
         if handle.process.poll() is None:
             handle.process.kill()
-    stderr = handle.process.stderr.read().decode()
-
     assert exit_code == 141
-    assert "Error" not in stderr
-    assert "Exception ignored" not in stderr
+    if stream == "stdout":
+        stderr = handle.process.stderr.read().decode()
+        assert "Error" not in stderr
+        assert "Exception ignored" not in stderr
 
 
 @pytest.mark.parametrize(
