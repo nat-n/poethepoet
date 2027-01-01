@@ -55,6 +55,9 @@ The following options are also accepted:
 **prefix_template** : ``str`` :ref:`📖<Customize output prefixing>`
   Specifies a template for how the prefix is applied after truncating it to the prefix_max length. The default prefix_template is ``{color_start}{prefix}{color_end} |``
 
+**prefix_stderr** : ``bool`` | ``str`` :ref:`📖<Customize output prefixing>`
+  Also prefix each line of stderr from subtasks. Off by default, so stderr stays attached to the terminal and is written immediately. Set to ``true`` to use the same prefix as stdout, or to a string (with the same tags as ``prefix``) to use a different prefix. An empty string, or ``true`` with ``prefix = false``, leaves stderr unprefixed.
+
 
 Continue on subtask failure
 ---------------------------
@@ -184,6 +187,7 @@ This behavior is customizable with the following options:
 - Setting the ``prefix`` changes the prefix content: default ``{name}``. The ``{index}`` tag is also available which indicates the index of the subtask within the parallel array.
 - Setting the ``prefix_max`` changes the maximum width of the prefix: default ``16``
 - Setting the ``prefix_template`` changes how the prefix is formatted: default ``{color_start}{prefix}{color_end} |``
+- Setting ``prefix_stderr`` enables prefixing for stderr as well (default ``false``). When enabled, stderr is piped, line buffered, and written to stderr with the same color as stdout. Pass ``true`` to reuse ``prefix``, or a string such as ``prefix_stderr = "err:{name}"`` to distinguish stderr lines (a suffix can be cut off by ``prefix_max``). Both ``prefix_max`` and ``prefix_template`` apply. Subtasks with ``capture_stdout`` set do not get their stderr prefixed, and ``output_mode = "buffer"`` holds back stderr too when ``prefix_stderr`` is on.
 
 For example:
 

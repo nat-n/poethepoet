@@ -113,11 +113,13 @@ class ParallelTask(PoeTask):
         the prefix_max length.
         """
 
-        prefix_stderr: bool = False
+        prefix_stderr: str | bool = False
         """
         Also prefix each line of stderr from subtasks. Off by default, so stderr
-        stays attached to the terminal and is written immediately. When enabled,
-        stderr is line buffered and written to stderr with the same prefix.
+        stays attached to the terminal and is written immediately. Set to true to
+        use the same prefix as stdout, or to a string to use a different prefix
+        (with the same tags as `prefix`). An empty string, or true when `prefix`
+        is false, leaves stderr unprefixed.
         """
 
         def validate(self):
@@ -271,11 +273,11 @@ class ParallelTask(PoeTask):
         if ignore_fail in (True, "return_zero"):
             task_state.ignore_failure()
 
-        with context.output_streaming(
-            enabled=True, prefix_stderr=self.spec.options.prefix_stderr
-        ) as streaming_enabled:
+        with context.output_streaming(enabled=True) as streaming_enabled:
             if streaming_enabled:
-                task_state.stream_processes()
+                task_state.stream_processes(
+                    stderr=self._stderr_prefix_template() is not None
+                )
             for subtask in self._subtasks:
                 subtask_run: PoeTaskRun | None = None
                 try:
@@ -369,19 +371,50 @@ class ParallelTask(PoeTask):
             )
         return None
 
+    def _stderr_prefix_template(self) -> str | None:
+        """
+        Return the prefix format string to apply to stderr lines, or None if
+        stderr should be left unprefixed.
+        """
+        option = self.spec.options.prefix_stderr
+        if option is True:
+            return self.spec.options.prefix or None
+        if isinstance(option, str) and option:
+            return option
+        return None
+
     async def _collect_output_streams(
         self, task_state: PoeTaskRun, task_group: asyncio.TaskGroup
     ):
+        stderr_prefix = self._stderr_prefix_template()
         async for task_run, subproc in task_state.processes():
+            pipe_stderr = stderr_prefix is not None and subproc.stderr is not None
+            if not subproc.stdout and not pipe_stderr:
+                continue
             subtask_index = task_state.get_child_index(task_run)
-            task_group.create_task(
-                self._format_output_lines(task_run.name, subtask_index, subproc),
-                name=f"format_output_lines:{task_run.name}",
-            )
-            if self.spec.options.prefix_stderr and subproc.stderr is not None:
+            color_start = self.colors.start(self.ctx.io.ansi_enabled)
+            color_end = self.colors.end(self.ctx.io.ansi_enabled)
+            if subproc.stdout:
                 task_group.create_task(
                     self._format_output_lines(
-                        task_run.name, subtask_index, subproc, stream="stderr"
+                        task_run.name,
+                        subtask_index,
+                        subproc,
+                        color_start=color_start,
+                        color_end=color_end,
+                    ),
+                    name=f"format_output_lines:{task_run.name}",
+                )
+            if pipe_stderr:
+                task_group.create_task(
+                    self._format_output_lines(
+                        task_run.name,
+                        subtask_index,
+                        subproc,
+                        stream="stderr",
+                        prefix_format=stderr_prefix,
+                        color_start=color_start,
+                        color_end=color_end,
                     ),
                     name=f"format_error_lines:{task_run.name}",
                 )
@@ -392,6 +425,9 @@ class ParallelTask(PoeTask):
         subtask_index: int,
         subproc: PoeProcess,
         stream: Literal["stdout", "stderr"] = "stdout",
+        prefix_format: str | Literal[False] | None = None,
+        color_start: str = "",
+        color_end: str = "",
     ) -> None:
         if stream == "stderr":
             if not subproc.stderr:
@@ -401,17 +437,19 @@ class ParallelTask(PoeTask):
 
         try:
             options = self.spec.options
-            if options.prefix:
-                prefix_content = options.prefix.format(
+            effective_prefix = (
+                options.prefix if prefix_format is None else prefix_format
+            )
+            if effective_prefix:
+                prefix_content = effective_prefix.format(
                     name=task_name, index=subtask_index
                 )
                 if len(prefix_content) > options.prefix_max:
                     prefix_content = prefix_content[: options.prefix_max - 1] + "…"
-                ansi_enabled = self.ctx.io.ansi_enabled
                 prefix = options.prefix_template.format(
                     prefix=prefix_content,
-                    color_start=self.colors.start(ansi_enabled),
-                    color_end=self.colors.end(ansi_enabled),
+                    color_start=color_start,
+                    color_end=color_end,
                 ).encode("utf-8", errors="replace")
             else:
                 prefix = b""

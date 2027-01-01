@@ -295,6 +295,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         project_dir: Path | None = None,
         working_dir: Path | None = None,
         capture_stdout: str | bool = False,
+        pipe_stderr: bool = False,
         resolve_python: bool = False,
         dry: bool = False,
         io: PoeIO,
@@ -311,6 +312,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
             if capture_stdout and isinstance(capture_stdout, str)
             else bool(capture_stdout)
         )
+        self.pipe_stderr = pipe_stderr
         self._should_resolve_python = resolve_python
         self.dry = dry
         self._is_windows = sys.platform == "win32"
@@ -331,6 +333,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         *,
         working_dir: Path | None = None,
         capture_stdout: str | bool = False,
+        pipe_stderr: bool = False,
         resolve_python: bool = False,
         dry: bool = False,
         io: PoeIO,
@@ -355,6 +358,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
             project_dir=context.config.project_dir,
             working_dir=working_dir,
             capture_stdout=capture_stdout,
+            pipe_stderr=pipe_stderr,
             resolve_python=resolve_python,
             dry=dry,
             io=io,
@@ -542,11 +546,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                     popen_kwargs["stdout"] = capture_file
             else:
                 popen_kwargs["stdout"] = PIPE
-            if (
-                not self.capture_stdout
-                and self.context.enable_output_streaming
-                and getattr(self.context, "prefix_stderr", False)
-            ):
+            if not self.capture_stdout and self.pipe_stderr:
                 popen_kwargs["stderr"] = PIPE
 
             if "PYTHONIOENCODING" not in popen_kwargs["env"]:

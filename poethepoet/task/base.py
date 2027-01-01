@@ -838,6 +838,7 @@ class PoeTask(metaclass=MetaPoeTask):
         context: RunContext,
         env: TaskEnv,
         *,
+        task_state: PoeTaskRun | None = None,
         resolve_python: bool = False,
         delegate_dry_run: bool = False,
         working_dir: Path | None = None,
@@ -858,6 +859,7 @@ class PoeTask(metaclass=MetaPoeTask):
                 self.spec.group.executor if self.spec.group else None
             ),
             capture_stdout=self.capture_stdout,
+            pipe_stderr=task_state.streams_stderr if task_state is not None else False,
             resolve_python=resolve_python,
             delegate_dry_run=delegate_dry_run,
             io=self.ctx.io,

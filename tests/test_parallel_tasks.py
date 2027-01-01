@@ -399,7 +399,6 @@ def test_parallel_prefix_stderr_is_opt_in(run_poe_subproc, temp_pyproject):
     project_path = temp_pyproject("""
             [tool.poe.tasks.noisy]
             parallel = ["one"]
-            prefix_stderr = true
 
             [tool.poe.tasks.one]
             shell = "import sys; print('out'); print('err' + 'line', file=sys.stderr)"
@@ -409,7 +408,150 @@ def test_parallel_prefix_stderr_is_opt_in(run_poe_subproc, temp_pyproject):
     assert result.code == 0
     assert "one | out" in result.stdout
     assert "errline" not in result.stdout
-    assert "one | errline" in result.stderr
+    assert "errline" in result.stderr
+    assert "one | errline" not in result.stderr
+
+
+def test_parallel_prefix_stderr_true_uses_stdout_prefix_and_color(
+    run_poe_subproc, temp_pyproject
+):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.noisy]
+            parallel = ["one", "two"]
+            prefix_stderr = true
+
+            [tool.poe.tasks.one]
+            shell = "import sys; print('out1'); print('err1', file=sys.stderr)"
+            interpreter = "python"
+
+            [tool.poe.tasks.two]
+            shell = "import sys; print('out2'); print('err2', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("--ansi", "noisy", cwd=project_path)
+    assert result.code == 0
+    assert "err1" not in result.stdout
+    assert "err2" not in result.stdout
+    out_by_name = {}
+    for line in result.stdout.splitlines():
+        for name in ("one", "two"):
+            if f"{name}\x1b[0m |" in line:
+                out_by_name[name] = line.split(f"{name}\x1b[0m |", 1)[0]
+    err_by_name = {}
+    for line in result.stderr.splitlines():
+        for name in ("one", "two"):
+            if f"{name}\x1b[0m |" in line:
+                err_by_name[name] = line.split(f"{name}\x1b[0m |", 1)[0]
+    assert out_by_name["one"] == err_by_name["one"]
+    assert out_by_name["two"] == err_by_name["two"]
+    assert out_by_name["one"] != out_by_name["two"]
+
+
+def test_parallel_prefix_stderr_custom_string_and_disabled_cases(
+    run_poe_subproc, temp_pyproject
+):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.custom]
+            parallel = ["one"]
+            prefix_stderr = "err:{name}"
+            prefix_max = 6
+            prefix_template = "[{prefix}] "
+
+            [tool.poe.tasks.empty]
+            parallel = ["one"]
+            prefix_stderr = ""
+
+            [tool.poe.tasks.no_stdout_prefix]
+            parallel = ["one"]
+            prefix = false
+            prefix_stderr = true
+
+            [tool.poe.tasks.one]
+            shell = "import sys; print('out'); print('errline', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    custom = run_poe_subproc("custom", cwd=project_path)
+    assert custom.code == 0
+    assert "[one] out" in custom.stdout
+    assert "[err:o…] errline" in custom.stderr
+
+    empty = run_poe_subproc("empty", cwd=project_path)
+    assert empty.code == 0
+    assert "one | out" in empty.stdout
+    assert "errline" in empty.stderr
+    assert "one | errline" not in empty.stderr
+
+    no_stdout_prefix = run_poe_subproc("no_stdout_prefix", cwd=project_path)
+    assert no_stdout_prefix.code == 0
+    assert "out" in no_stdout_prefix.stdout
+    assert "errline" in no_stdout_prefix.stderr
+    assert "| errline" not in no_stdout_prefix.stderr
+
+
+def test_parallel_prefix_stderr_nested_parallel(run_poe_subproc, temp_pyproject):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.outer]
+            parallel = ["inner"]
+            prefix_stderr = true
+
+            [tool.poe.tasks.inner]
+            parallel = ["leaf"]
+
+            [tool.poe.tasks.leaf]
+            shell = "import sys; print('out'); print('nested-err', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("outer", cwd=project_path)
+    assert result.code == 0
+    assert "leaf | out" in result.stdout
+    assert "nested-err" not in result.stdout
+    assert "leaf | nested-err" in result.stderr
+
+
+def test_parallel_prefix_stderr_captured_subtask_large_stderr(
+    run_poe_subproc, temp_pyproject
+):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.noisy]
+            parallel = [{ ref = "loud", capture_stdout = "loud.log" }]
+            prefix_stderr = true
+
+            [tool.poe.tasks.loud]
+            shell = "import sys; print('ok'); print('e' * 131072, file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("noisy", cwd=project_path, timeout=10)
+    assert result.code == 0
+    assert (project_path / "loud.log").read_text().strip() == "ok"
+    assert "e" * 1024 in result.stderr
+    assert "loud | " not in result.stderr
+
+
+def test_parallel_prefix_stderr_one_stream_quiet_while_other_continues(
+    run_poe_subproc, temp_pyproject
+):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.split]
+            parallel = ["one"]
+            prefix_stderr = true
+
+            [tool.poe.tasks.one]
+            shell = '''
+            import subprocess, sys
+            code = (
+                "import sys, time; "
+                "print('early-out', flush=True); "
+                "[(print(f'tick-{i}', file=sys.stderr, flush=True), time.sleep(0.1)) for i in range(6)]"
+            )
+            subprocess.Popen([sys.executable, "-c", code])
+            '''
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("split", cwd=project_path, timeout=10)
+    assert result.code == 0
+    assert "one | early-out" in result.stdout
+    assert "one | tick-0" in result.stderr
+    assert "one | tick-5" in result.stderr
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=1)

@@ -116,7 +116,9 @@ class CmdTask(PoeTask):
         extra_args = self._parse_and_register_args(env)
 
         working_dir = self.get_working_dir(env)
-        executor = self._get_executor(context, env, working_dir=working_dir)
+        executor = self._get_executor(
+            context, env, task_state=task_state, working_dir=working_dir
+        )
 
         if self._content_uses_extra_args():
             cmd = tuple(self._resolve_commandline(working_dir, env))

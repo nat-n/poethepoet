@@ -186,7 +186,11 @@ class ScriptTask(PoeTask):
 
         self._print_action(shlex.join(argv), context.dry)
         executor = self._get_executor(
-            context, env, delegate_dry_run=has_dry_run_ref, resolve_python=True
+            context,
+            env,
+            task_state=task_state,
+            delegate_dry_run=has_dry_run_ref,
+            resolve_python=True,
         )
         process = await executor.execute(
             cmd, use_exec=self.spec.options.get("use_exec", False)
@@ -240,7 +244,9 @@ class ScriptTask(PoeTask):
         action_summary = self.name + (f" {shlex.join(argv)}" if argv else "")
         self._print_action(action_summary, context.dry)
 
-        executor = self._get_executor(context, env, resolve_python=True)
+        executor = self._get_executor(
+            context, env, task_state=task_state, resolve_python=True
+        )
         process = await executor.execute(
             cmd, use_exec=self.spec.options.get("use_exec", False)
         )
