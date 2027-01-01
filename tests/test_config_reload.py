@@ -52,7 +52,7 @@ def test_included_env_is_applied_once(temp_pyproject, poe_app, capfd):
 
     for _ in range(3):
         assert poe_app(["show"]) == 0
-        assert capfd.readouterr().out == "base:lib base:plugin\n"
+        assert capfd.readouterr().out.splitlines() == ["base:lib base:plugin"]
 
     # The result of the script is still cached
     assert (project / "script_runs").read_text() == "run "
@@ -70,7 +70,7 @@ def test_changed_tasks_are_reloaded(temp_pyproject, poe_app, capfd):
         greet.expr = "'after'"
     """)
     assert poe_app(["greet"]) == 0
-    assert capfd.readouterr().out == "before\nafter\n"
+    assert capfd.readouterr().out.splitlines() == ["before", "after"]
     assert poe_app(["removed"]) == 1
 
 
@@ -81,7 +81,7 @@ def test_ref_to_a_removed_task_is_invalid(temp_pyproject, poe_app, capfd):
         target.expr = "'target'"
     """)
     assert poe_app(["report"]) == 0
-    assert capfd.readouterr().out == "target\n"
+    assert capfd.readouterr().out.splitlines() == ["target"]
     temp_pyproject("""
         [tool.poe.tasks]
         report.ref = "target"
@@ -141,7 +141,7 @@ def test_tasks_listed_with_error_from_reload(
     # The failed load leaves nothing behind that breaks the next one
     (project / broken_file).write_text(valid_content)
     assert poe_app(["two"]) == 0
-    assert capfd.readouterr().out == "two\ntwo\n"
+    assert capfd.readouterr().out.splitlines() == ["two", "two"]
 
 
 def test_directory_option_only_applies_to_one_call(
@@ -158,7 +158,11 @@ def test_directory_option_only_applies_to_one_call(
     assert poe_app(["where"]) == 0
     assert poe_app(["-C", str(other_project), "where"]) == 0
     assert poe_app(["where"]) == 0
-    assert capfd.readouterr().out == "main project\nother project\nmain project\n"
+    assert capfd.readouterr().out.splitlines() == [
+        "main project",
+        "other project",
+        "main project",
+    ]
 
 
 def test_include_script_results_are_not_shared_between_projects(
@@ -176,7 +180,7 @@ def test_include_script_results_are_not_shared_between_projects(
 
     assert poe_app(["where"]) == 0
     assert poe_app(["-C", str(other_project), "where"]) == 0
-    assert capfd.readouterr().out == "main project\nother project\n"
+    assert capfd.readouterr().out.splitlines() == ["main project", "other project"]
 
 
 def test_verbosity_flags_only_apply_to_one_call(temp_pyproject, poe_app):

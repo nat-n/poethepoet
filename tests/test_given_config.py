@@ -98,7 +98,7 @@ def test_given_config_includes_files_relative_to_cwd(tmp_path, monkeypatch, capf
     )
     for _ in range(2):
         assert poe(["show"]) == 0
-        assert capfd.readouterr().out == "base:lib file\n"
+        assert capfd.readouterr().out.splitlines() == ["base:lib file"]
 
 
 @pytest.mark.parametrize(
@@ -138,12 +138,12 @@ def test_already_loaded_config_is_not_read_again(loaded_config, temp_pyproject, 
     """)
     poe = PoeThePoet(config=config, output=StringIO())
     assert poe(["where"]) == 0
-    assert capfd.readouterr().out == "first version\n"
+    assert capfd.readouterr().out.splitlines() == ["first version"]
 
     # It can still be refreshed explicitly
     config.load_sync()
     assert poe(["where"]) == 0
-    assert capfd.readouterr().out == "second version\n"
+    assert capfd.readouterr().out.splitlines() == ["second version"]
 
 
 @pytest.mark.parametrize(
