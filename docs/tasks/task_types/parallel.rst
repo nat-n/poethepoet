@@ -55,6 +55,9 @@ The following options are also accepted:
 **prefix_template** : ``str`` :ref:`📖<Customize output prefixing>`
   Specifies a template for how the prefix is applied after truncating it to the prefix_max length. The default prefix_template is ``{color_start}{prefix}{color_end} |``
 
+**prefix_stderr** : ``bool`` | ``str`` :ref:`📖<Customize output prefixing>`
+  Also prefix each line of stderr from subtasks. Set to ``true`` to use the same prefix as stdout, or to a string to use a different one. By default stderr goes straight to the console without a prefix.
+
 
 Continue on subtask failure
 ---------------------------
@@ -134,7 +137,7 @@ If you prefer the output from each task subprocess to print as one contiguous bl
   test-matrix.parallel = ["test-py310", "test-py311"]
   test-matrix.output_mode = "buffer"
 
-In buffered mode each flushed line still receives the configured prefix, but stdout is held back until the leaf task exits, fails, or is cancelled.
+In buffered mode each flushed line still receives the configured prefix, but stdout (and stderr if ``prefix_stderr`` is set) is held back until the leaf task exits, fails, or is cancelled.
 
 To avoid unbounded memory use, Poe keeps up to approximately 4MiB of stdout per leaf task in memory. If adding another complete line would exceed that limit then the current buffered lines are flushed early and buffering continues with later output. Normally the buffer preserves whole lines from the source. However in case a single output line exceeds the 4MiB limit, the line will be broken.
 
@@ -184,6 +187,7 @@ This behavior is customizable with the following options:
 - Setting the ``prefix`` changes the prefix content: default ``{name}``. The ``{index}`` tag is also available which indicates the index of the subtask within the parallel array.
 - Setting the ``prefix_max`` changes the maximum width of the prefix: default ``16``
 - Setting the ``prefix_template`` changes how the prefix is formatted: default ``{color_start}{prefix}{color_end} |``
+- Setting ``prefix_stderr`` to ``true`` also applies the prefix to stderr, or set it to a string such as ``"err:{name}"`` to tell the two apart: default ``false``
 
 For example:
 
@@ -210,4 +214,4 @@ Note that:
 
 .. hint::
 
-  If :ref:`capture_stdout<Redirect task output to a file>` is set on a subtask then its output will of course be excluded.
+  If :ref:`capture_stdout<Redirect task output to a file>` is set on a subtask then its output will of course be excluded, and its stderr is not prefixed.

@@ -113,6 +113,15 @@ class ParallelTask(PoeTask):
         the prefix_max length.
         """
 
+        prefix_stderr: str | bool = False
+        """
+        Also prefix each line of stderr from subtasks. Off by default, so stderr
+        stays attached to the terminal and is written immediately. Set to true to
+        use the same prefix as stdout, or to a string to use a different prefix
+        (with the same tags as `prefix`). An empty string, or true when `prefix`
+        is false, leaves stderr unprefixed.
+        """
+
         def validate(self):
             """
             Validation rules that don't require any extra context go here.
@@ -266,7 +275,9 @@ class ParallelTask(PoeTask):
 
         with context.output_streaming(enabled=True) as streaming_enabled:
             if streaming_enabled:
-                task_state.stream_processes()
+                task_state.stream_processes(
+                    stderr=self._stderr_prefix_template() is not None
+                )
             for subtask in self._subtasks:
                 subtask_run: PoeTaskRun | None = None
                 try:
@@ -360,35 +371,85 @@ class ParallelTask(PoeTask):
             )
         return None
 
+    def _stderr_prefix_template(self) -> str | None:
+        """
+        Return the prefix format string to apply to stderr lines, or None if
+        stderr should be left unprefixed.
+        """
+        option = self.spec.options.prefix_stderr
+        if option is True:
+            return self.spec.options.prefix or None
+        if isinstance(option, str) and option:
+            return option
+        return None
+
     async def _collect_output_streams(
         self, task_state: PoeTaskRun, task_group: asyncio.TaskGroup
     ):
+        stderr_prefix = self._stderr_prefix_template()
         async for task_run, subproc in task_state.processes():
+            pipe_stderr = stderr_prefix is not None and subproc.stderr is not None
+            if not subproc.stdout and not pipe_stderr:
+                continue
             subtask_index = task_state.get_child_index(task_run)
-            task_group.create_task(
-                self._format_output_lines(task_run.name, subtask_index, subproc),
-                name=f"format_output_lines:{task_run.name}",
-            )
+            color_start = self.colors.start(self.ctx.io.ansi_enabled)
+            color_end = self.colors.end(self.ctx.io.ansi_enabled)
+            if subproc.stdout:
+                task_group.create_task(
+                    self._format_output_lines(
+                        task_run.name,
+                        subtask_index,
+                        subproc,
+                        color_start=color_start,
+                        color_end=color_end,
+                    ),
+                    name=f"format_output_lines:{task_run.name}",
+                )
+            if pipe_stderr:
+                task_group.create_task(
+                    self._format_output_lines(
+                        task_run.name,
+                        subtask_index,
+                        subproc,
+                        stream="stderr",
+                        prefix_format=stderr_prefix,
+                        color_start=color_start,
+                        color_end=color_end,
+                    ),
+                    name=f"format_error_lines:{task_run.name}",
+                )
 
     async def _format_output_lines(
-        self, task_name: str, subtask_index: int, subproc: PoeProcess
+        self,
+        task_name: str,
+        subtask_index: int,
+        subproc: PoeProcess,
+        stream: Literal["stdout", "stderr"] = "stdout",
+        prefix_format: str | None = None,
+        color_start: str = "",
+        color_end: str = "",
     ) -> None:
-        if not subproc.stdout:
+        if stream == "stderr":
+            if not subproc.stderr:
+                return
+        elif not subproc.stdout:
             return
 
         try:
             options = self.spec.options
-            if options.prefix:
-                prefix_content = options.prefix.format(
+            effective_prefix = (
+                options.prefix if prefix_format is None else prefix_format
+            )
+            if effective_prefix:
+                prefix_content = effective_prefix.format(
                     name=task_name, index=subtask_index
                 )
                 if len(prefix_content) > options.prefix_max:
                     prefix_content = prefix_content[: options.prefix_max - 1] + "…"
-                ansi_enabled = self.ctx.io.ansi_enabled
                 prefix = options.prefix_template.format(
                     prefix=prefix_content,
-                    color_start=self.colors.start(ansi_enabled),
-                    color_end=self.colors.end(ansi_enabled),
+                    color_start=color_start,
+                    color_end=color_end,
                 ).encode("utf-8", errors="replace")
             else:
                 prefix = b""
@@ -400,13 +461,14 @@ class ParallelTask(PoeTask):
             )
             prefix = b""
 
-        write = sys.stdout.buffer.write
-        flush = sys.stdout.flush
+        output = sys.stderr if stream == "stderr" else sys.stdout
+        write = output.buffer.write
+        flush = output.flush
         if self.spec.options.output_mode == "buffer":
             buffered_lines: list[bytes] = []
             buffered_size = 0
             try:
-                async for line in self._iter_output_lines(subproc, task_name):
+                async for line in self._iter_output_lines(subproc, task_name, stream):
                     buffered_lines.append(line)
                     buffered_size += len(line)
                     if buffered_size >= BUFFERED_STDOUT_LIMIT:
@@ -418,20 +480,23 @@ class ParallelTask(PoeTask):
             return
 
         if prefix:
-            async for line in self._iter_output_lines(subproc, task_name):
+            async for line in self._iter_output_lines(subproc, task_name, stream):
                 write(prefix)
                 write(line)
                 flush()
         else:
-            async for line in self._iter_output_lines(subproc, task_name):
+            async for line in self._iter_output_lines(subproc, task_name, stream):
                 write(line)
                 flush()
 
     async def _iter_output_lines(
-        self, subproc: PoeProcess, subtask_name: str
+        self,
+        subproc: PoeProcess,
+        subtask_name: str,
+        stream: Literal["stdout", "stderr"] = "stdout",
     ) -> AsyncIterator[bytes]:
         """
-        Yield subtask stdout one line at a time. A complete line is emitted whole; a
+        Yield subtask output one line at a time. A complete line is emitted whole; a
         line that reaches BUFFERED_STDOUT_LIMIT before its newline arrives is emitted in
         chunks, and thus wrapped with a line break inserted at each cut, so memory stays
         bounded and every yielded chunk ends in a newline except the final (EOF) tail.
@@ -440,7 +505,8 @@ class ParallelTask(PoeTask):
         buffered_output = bytearray()
         cursor = 0
         wrapping_line = False
-        async for chunk in subproc.read_output(128 * 1024):
+        reader = subproc.read_stderr if stream == "stderr" else subproc.read_output
+        async for chunk in reader(128 * 1024):
             if cursor:
                 del buffered_output[:cursor]
                 cursor = 0

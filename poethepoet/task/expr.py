@@ -155,7 +155,9 @@ class ExprTask(PoeTask):
         cmd = ("python", "-c", "".join(script))
 
         self._print_action(self.spec.content.strip(), context.dry)
-        executor = self._get_executor(context, env, resolve_python=True)
+        executor = self._get_executor(
+            context, env, pipe_stderr=task_state.streams_stderr, resolve_python=True
+        )
         process = await executor.execute(cmd, use_exec=self.spec.options.use_exec)
         await task_state.add_process(process, finalize=True)
 

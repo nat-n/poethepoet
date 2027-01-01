@@ -91,7 +91,28 @@ class PoeProcess:
         Yield chunks of the subprocess's stdout until it closes, or until it goes
         quiet or reaches the deadline once the subprocess has exited.
         """
-        if (stdout := self._process.stdout) is None:
+        async for chunk in self._read_stream(self._process.stdout, chunk_size, fd=1):
+            yield chunk
+
+    @property
+    def stderr(self) -> asyncio.StreamReader | None:
+        return self._process.stderr
+
+    async def read_stderr(self, chunk_size: int = 2**16) -> AsyncIterator[bytes]:
+        """
+        Yield chunks of the subprocess's stderr, with the same idle and deadline
+        limits as stdout.
+        """
+        async for chunk in self._read_stream(self._process.stderr, chunk_size, fd=2):
+            yield chunk
+
+    async def _read_stream(
+        self,
+        stream: asyncio.StreamReader | None,
+        chunk_size: int,
+        fd: int | None = None,
+    ) -> AsyncIterator[bytes]:
+        if stream is None:
             return
 
         loop = asyncio.get_running_loop()
@@ -101,7 +122,7 @@ class PoeProcess:
         try:
             while True:
                 # Only one read can be pending at a time, so it's kept across waits
-                read_task = read_task or asyncio.ensure_future(stdout.read(chunk_size))
+                read_task = read_task or asyncio.ensure_future(stream.read(chunk_size))
                 if deadline is None and exit_task.done():
                     deadline = loop.time() + OUTPUT_DEADLINE_S
 
@@ -118,7 +139,7 @@ class PoeProcess:
                     if deadline is None:
                         continue  # The subprocess exited, so start the deadline
                     # Quiet for too long, or out of time, since it exited
-                    self._close_pipes()
+                    self._close_pipes(fd)
                     return
                 if not (chunk := read_task.result()):
                     return
@@ -134,12 +155,19 @@ class PoeProcess:
             if read_task:
                 read_task.cancel()
 
-    def _close_pipes(self) -> None:
+    def _close_pipes(self, fd: int | None = None) -> None:
         """
-        Close the pipes of an exited subprocess that are still held open by other
-        processes, rather than leave asyncio to close them once its loop has closed.
+        Close the pipes (or a single pipe by fd) of an exited subprocess that are still
+        held open by other processes, rather than leave asyncio to close them once its
+        loop has closed.
         """
         if transport := getattr(self._process, "_transport", None):
+            if fd is not None and (
+                get_pipe_transport := getattr(transport, "get_pipe_transport", None)
+            ):
+                if pipe_transport := get_pipe_transport(fd):
+                    pipe_transport.close()
+                return
             transport.close()
 
     def interrupt(self) -> None:
@@ -268,6 +296,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         project_dir: Path | None = None,
         working_dir: Path | None = None,
         capture_stdout: str | bool = False,
+        pipe_stderr: bool = False,
         resolve_python: bool = False,
         dry: bool = False,
         io: PoeIO,
@@ -284,6 +313,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
             if capture_stdout and isinstance(capture_stdout, str)
             else bool(capture_stdout)
         )
+        self.pipe_stderr = pipe_stderr
         self._should_resolve_python = resolve_python
         self.dry = dry
         self._is_windows = sys.platform == "win32"
@@ -304,6 +334,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         *,
         working_dir: Path | None = None,
         capture_stdout: str | bool = False,
+        pipe_stderr: bool = False,
         resolve_python: bool = False,
         dry: bool = False,
         io: PoeIO,
@@ -328,6 +359,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
             project_dir=context.config.project_dir,
             working_dir=working_dir,
             capture_stdout=capture_stdout,
+            pipe_stderr=pipe_stderr,
             resolve_python=resolve_python,
             dry=dry,
             io=io,
@@ -515,6 +547,8 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                     popen_kwargs["stdout"] = capture_file
             else:
                 popen_kwargs["stdout"] = PIPE
+            if not self.capture_stdout and self.pipe_stderr:
+                popen_kwargs["stderr"] = PIPE
 
             if "PYTHONIOENCODING" not in popen_kwargs["env"]:
                 popen_kwargs["env"]["PYTHONIOENCODING"] = "utf-8"

@@ -75,6 +75,8 @@ class PoeTaskRun:
     # Whether a task run that this one runs within streams the processes of its
     # subtree, so that this one keeps its children and processes when it is done
     _streamed: bool = False
+    # Whether stderr is streamed too, by this task run or one that it runs within
+    streams_stderr: bool = False
 
     def __init__(
         self,
@@ -122,6 +124,7 @@ class PoeTaskRun:
         """
         self._parent = parent
         self._streamed = parent._streamed or parent._streams_processes
+        self.streams_stderr = parent.streams_stderr
         self.recursions = (
             {
                 **parent.recursions,
@@ -144,7 +147,7 @@ class PoeTaskRun:
             return -1
         return self._children.index(child)
 
-    def stream_processes(self):
+    def stream_processes(self, stderr: bool = False):
         """
         Indicate that the processes of this task run and its descendants will be read
         with processes(), so that descendants that are done keep their processes and
@@ -156,6 +159,7 @@ class PoeTaskRun:
                 "Cannot stream processes of PoeTaskRun that already has children"
             )
         self._streams_processes = True
+        self.streams_stderr = stderr
 
     def force_failure(self):
         """

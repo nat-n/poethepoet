@@ -1004,6 +1004,11 @@
           "description": "Set the maximum width of the prefix. Longer prefixes will be truncated.",
           "type": "integer"
         },
+        "prefix_stderr": {
+          "anyOf": [{ "type": "string" }, { "type": "boolean" }],
+          "default": false,
+          "description": "Also prefix each line of stderr from subtasks. Off by default, so stderr\nstays attached to the terminal and is written immediately. Set to true to\nuse the same prefix as stdout, or to a string to use a different prefix\n(with the same tags as `prefix`). An empty string, or true when `prefix`\nis false, leaves stderr unprefixed."
+        },
         "prefix_template": {
           "default": "{color_start}{prefix}{color_end} | ",
           "description": "Specifies a template for how the prefix is applied after truncating it to\nthe prefix_max length.",
@@ -1141,6 +1146,11 @@
           "default": 16,
           "description": "Set the maximum width of the prefix. Longer prefixes will be truncated.",
           "type": "integer"
+        },
+        "prefix_stderr": {
+          "anyOf": [{ "type": "string" }, { "type": "boolean" }],
+          "default": false,
+          "description": "Also prefix each line of stderr from subtasks. Off by default, so stderr\nstays attached to the terminal and is written immediately. Set to true to\nuse the same prefix as stdout, or to a string to use a different prefix\n(with the same tags as `prefix`). An empty string, or true when `prefix`\nis false, leaves stderr unprefixed."
         },
         "prefix_template": {
           "default": "{color_start}{prefix}{color_end} | ",

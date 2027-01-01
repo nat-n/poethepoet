@@ -395,6 +395,206 @@ def test_parallel_in_sequence_task(run_poe_subproc, delay_factor):
     )
 
 
+def test_parallel_prefix_stderr_is_opt_in(run_poe_subproc, temp_pyproject):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.noisy]
+            parallel = ["one"]
+
+            [tool.poe.tasks.one]
+            shell = "import sys; print('out'); print('err' + 'line', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("noisy", cwd=project_path)
+    assert result.code == 0
+    assert "one | out" in result.stdout
+    assert "errline" not in result.stdout
+    assert "errline" in result.stderr
+    assert "one | errline" not in result.stderr
+
+
+def test_parallel_prefix_stderr_true_uses_stdout_prefix_and_color(
+    run_poe_subproc, temp_pyproject
+):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.noisy]
+            parallel = ["one", "two"]
+            prefix_stderr = true
+
+            [tool.poe.tasks.one]
+            shell = "import sys; print('out1'); print('err1', file=sys.stderr)"
+            interpreter = "python"
+
+            [tool.poe.tasks.two]
+            shell = "import sys; print('out2'); print('err2', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("--ansi", "noisy", cwd=project_path)
+    assert result.code == 0
+    assert "err1" not in result.stdout
+    assert "err2" not in result.stdout
+    out_by_name = {}
+    for line in result.stdout.splitlines():
+        for name in ("one", "two"):
+            if f"{name}\x1b[0m |" in line:
+                out_by_name[name] = line.split(f"{name}\x1b[0m |", 1)[0]
+    err_by_name = {}
+    for line in result.stderr.splitlines():
+        for name in ("one", "two"):
+            if f"{name}\x1b[0m |" in line:
+                err_by_name[name] = line.split(f"{name}\x1b[0m |", 1)[0]
+    assert out_by_name["one"] == err_by_name["one"]
+    assert out_by_name["two"] == err_by_name["two"]
+    assert out_by_name["one"] != out_by_name["two"]
+
+
+def test_parallel_prefix_stderr_custom_string_and_disabled_cases(
+    run_poe_subproc, temp_pyproject
+):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.custom]
+            parallel = ["one"]
+            prefix_stderr = "err:{name}"
+            prefix_max = 6
+            prefix_template = "[{prefix}] "
+
+            [tool.poe.tasks.empty]
+            parallel = ["one"]
+            prefix_stderr = ""
+
+            [tool.poe.tasks.no_stdout_prefix]
+            parallel = ["one"]
+            prefix = false
+            prefix_stderr = true
+
+            [tool.poe.tasks.one]
+            shell = "import sys; print('out'); print('errline', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    custom = run_poe_subproc("custom", cwd=project_path)
+    assert custom.code == 0
+    assert "[one] out" in custom.stdout
+    assert "[err:o…] errline" in custom.stderr
+
+    empty = run_poe_subproc("empty", cwd=project_path)
+    assert empty.code == 0
+    assert "one | out" in empty.stdout
+    assert "errline" in empty.stderr
+    assert "one | errline" not in empty.stderr
+
+    no_stdout_prefix = run_poe_subproc("no_stdout_prefix", cwd=project_path)
+    assert no_stdout_prefix.code == 0
+    assert "out" in no_stdout_prefix.stdout
+    assert "errline" in no_stdout_prefix.stderr
+    assert "| errline" not in no_stdout_prefix.stderr
+
+
+def test_parallel_prefix_stderr_nested_parallel(run_poe_subproc, temp_pyproject):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.outer]
+            parallel = ["inner"]
+            prefix_stderr = true
+
+            [tool.poe.tasks.inner]
+            parallel = ["leaf"]
+
+            [tool.poe.tasks.leaf]
+            shell = "import sys; print('out'); print('nested-err', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("outer", cwd=project_path)
+    assert result.code == 0
+    assert "leaf | out" in result.stdout
+    assert "nested-err" not in result.stdout
+    assert "leaf | nested-err" in result.stderr
+
+
+def test_parallel_prefix_stderr_only_set_on_nested_parallel(
+    run_poe_subproc, temp_pyproject
+):
+    """
+    Only the outermost parallel task reads the output of subtasks, so setting
+    prefix_stderr on a nested one has no effect, and must not lose its stderr.
+    """
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.outer]
+            parallel = ["inner"]
+
+            [tool.poe.tasks.inner]
+            parallel = ["leaf"]
+            prefix_stderr = true
+
+            [tool.poe.tasks.leaf]
+            shell = "import sys; print('out'); print('nested-err', file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("outer", cwd=project_path)
+    assert result.code == 0
+    assert "leaf | out" in result.stdout
+    assert "nested-err" in result.stderr
+    assert "leaf | nested-err" not in result.stderr
+
+
+def test_parallel_prefix_stderr_captured_subtask_large_stderr(
+    run_poe_subproc, temp_pyproject
+):
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.noisy]
+            parallel = [{ ref = "loud", capture_stdout = "loud.log" }]
+            prefix_stderr = true
+
+            [tool.poe.tasks.loud]
+            shell = "import sys; print('ok'); print('e' * 131072, file=sys.stderr)"
+            interpreter = "python"
+        """)
+    result = run_poe_subproc("noisy", cwd=project_path, timeout=10)
+    assert result.code == 0
+    assert (project_path / "loud.log").read_text().strip() == "ok"
+    assert "e" * 1024 in result.stderr
+    assert "loud | " not in result.stderr
+
+
+@pytest.mark.flaky(reruns=3, reruns_delay=1)
+def test_parallel_prefix_stderr_one_stream_quiet_while_other_continues(
+    run_poe_subproc, temp_pyproject
+):
+    """
+    Poe stops reading a stream once it goes quiet after the subtask exits, which must
+    not cut short the other stream, if a process it left running still writes to it.
+    """
+    project_path = temp_pyproject("""
+            [tool.poe.tasks.split]
+            parallel = ["one"]
+            prefix_stderr = true
+
+            [tool.poe.tasks.one]
+            shell = '''
+            import subprocess, sys, time
+            from pathlib import Path
+
+            code = "\\n".join([
+                "import sys, time",
+                "from pathlib import Path",
+                "for index in range(20):",
+                "    print(f'tick-{index}', file=sys.stderr, flush=True)",
+                "    Path('started').touch()",
+                "    time.sleep(0.05)",
+            ])
+            print("early-out", flush=True)
+            subprocess.Popen([sys.executable, "-c", code])
+            # Starting python can take longer than poe waits for more output
+            while not Path("started").exists():
+                time.sleep(0.01)
+            '''
+            interpreter = "python"
+        """)
+    # The two python processes would clash over the coverage data file
+    result = run_poe_subproc("split", cwd=project_path, timeout=10, coverage=False)
+    assert result.code == 0
+    assert "one | early-out" in result.stdout
+    assert "one | tick-0" in result.stderr
+    assert "one | tick-19" in result.stderr
+
+
 @pytest.mark.flaky(reruns=3, reruns_delay=1)
 def test_customize_parallel_task_prefix(run_poe_subproc):
     result = run_poe_subproc(
@@ -1273,40 +1473,43 @@ def test_parallel_does_not_wait_for_output_held_open_by_a_detached_process(
     assert "held[0] | started" in result.output_lines
 
 
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
 def test_parallel_task_exits_quietly_when_its_output_is_closed(
-    run_poe_subproc_handle, temp_pyproject
+    run_poe_subproc_handle, temp_pyproject, stream
 ):
     """
     When whatever is reading poe's output stops, e.g. head, poe stops the subtasks
     and exits as if killed by SIGPIPE, rather than crashing or hanging.
     """
-    project_path = temp_pyproject("""
+    project_path = temp_pyproject(f"""
         [tool.poe.tasks.chatty]
+        prefix_stderr = true
         parallel = [
-          { interpreter = "python", shell = '''
-        import os
+          {{ interpreter = "python", shell = '''
+        import os, sys
         try:
             while True:
-                print("chat", flush=True)
+                print("chat", file=sys.{stream}, flush=True)
         except BaseException:
             os._exit(1)
-        ''' },
+        ''' }},
         ]
         """)
 
     handle = run_poe_subproc_handle("chatty", cwd=str(project_path))
     try:
-        assert handle.process.stdout.readline().rstrip() == b"chatty[0] | chat"
-        handle.process.stdout.close()
+        output = getattr(handle.process, stream)
+        assert output.readline().rstrip() == b"chatty[0] | chat"
+        output.close()
         exit_code = handle.process.wait(timeout=30)
     finally:
         if handle.process.poll() is None:
             handle.process.kill()
-    stderr = handle.process.stderr.read().decode()
-
     assert exit_code == 141
-    assert "Error" not in stderr
-    assert "Exception ignored" not in stderr
+    if stream == "stdout":
+        stderr = handle.process.stderr.read().decode()
+        assert "Error" not in stderr
+        assert "Exception ignored" not in stderr
 
 
 @pytest.mark.parametrize(
