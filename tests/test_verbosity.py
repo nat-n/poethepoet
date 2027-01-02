@@ -245,3 +245,24 @@ def test_poe_debug_pins_verbosity(monkeypatch):
     io.configure(ansi_enabled=True, baseline=-1, offset=-2)
     assert io.verbosity == 3
     assert io.ansi_enabled
+
+
+@pytest.mark.parametrize("project_verbosity", [-2, -1, 0, 2])
+def test_no_task_displays_default_help(generate_pyproject, run_poe, project_verbosity):
+    default_project = generate_pyproject(project_verbosity=0)
+    expected = run_poe(cwd=default_project)
+    project_path = generate_pyproject(project_verbosity=project_verbosity)
+    result = run_poe(cwd=project_path)
+
+    assert result.code == expected.code == 1
+    assert result.capture == expected.capture
+    assert "Configured tasks:" in result.capture
+
+
+def test_no_task_respects_explicit_quiet(generate_pyproject, run_poe):
+    project_path = generate_pyproject(project_verbosity=-1)
+    result = run_poe("-q", cwd=project_path)
+
+    assert result.code == 1
+    assert "Configured tasks:" not in result.capture
+    assert "Result: No task specified." in result.capture
