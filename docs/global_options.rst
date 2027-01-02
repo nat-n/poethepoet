@@ -314,6 +314,9 @@ from the default verbosity, and :bash:`-v` adds one. So setting the default
 verbosity to :toml:`-1` and passing :bash:`-v -v` on the command line is
 equivalent to setting the verbosity to :toml:`0` and just passing :bash:`-v`.
 
+When :bash:`poe` is invoked without a task or verbosity flags, it displays the
+normal help and task listing regardless of the configured default verbosity.
+
 Change the default task type
 ----------------------------
 

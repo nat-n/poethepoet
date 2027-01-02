@@ -180,7 +180,11 @@ class PoeUi:
 
         self.io.configure(ansi_enabled=self.args.ansi)
         self.io.configure(
-            offset=(self.args.increase_verbosity - self.args.decrease_verbosity),
+            offset=(
+                self.args.increase_verbosity - self.args.decrease_verbosity
+                if self.args.increase_verbosity or self.args.decrease_verbosity
+                else None
+            ),
             # Only respect verbosity modifier CLI flags if verbosity_offset is not
             # already set (e.g. by a plugin)
             dont_override=True,
@@ -212,7 +216,7 @@ class PoeUi:
         # If there's no error and verbosity wasn't explicitly decreased for this call,
         # then ensure we still print help
         if not error and not self.io.verbosity_offset_was_set:
-            verbosity = min(0, self.io.verbosity)
+            verbosity = 0
 
         style = self.io.style
         result: list[str | Sequence[str]] = []
