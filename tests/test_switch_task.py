@@ -836,3 +836,43 @@ def test_switch_default_pass_without_match_has_empty_output(
     result = run_poe(task, cwd=project_path)
     assert result.code == 0, result.capture
     assert result.stdout == expected
+
+
+def test_parallel_switch_controls_do_not_collide(temp_pyproject, run_poe):
+    """
+    Concurrent runs of the same switch each read their own control's output. The
+    first control to start prints 1 and closes its stdout, but only exits after the
+    second control has printed 2, so a shared cache would give both switches 2.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.pick]
+        control.script = "poe_ctl:pick"
+        switch = [
+            { case = "1", cmd = "poe_test_echo case-1" },
+            { case = "2", cmd = "poe_test_echo case-2" },
+        ]
+
+        [tool.poe.tasks.both]
+        parallel = ["pick", "pick"]
+        """)
+    (project_path / "poe_ctl.py").write_text(
+        "import os, time\n"
+        "def pick():\n"
+        "    try:\n"
+        "        os.close(os.open('first', os.O_CREAT | os.O_EXCL))\n"
+        "    except FileExistsError:\n"
+        "        time.sleep(0.3)\n"
+        "        print(2)\n"
+        "        return\n"
+        "    print(1, flush=True)\n"
+        "    # end the captured output now, but keep running\n"
+        "    os.dup2(os.open(os.devnull, os.O_WRONLY), 1)\n"
+        "    time.sleep(1.5)\n",
+        encoding="utf-8",
+    )
+    result = run_poe("both", cwd=project_path)
+    assert result.code == 0, result.capture
+    cases = sorted(
+        line.rsplit("|", 1)[-1].strip() for line in result.stdout.splitlines()
+    )
+    assert cases == ["case-1", "case-2"]

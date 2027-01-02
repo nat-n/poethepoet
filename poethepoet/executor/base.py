@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -29,6 +30,41 @@ OUTPUT_DEADLINE_S = 2.5
 EXIT_POLL_INTERVAL_S = 0.05
 
 
+def decode_task_output(captured_stdout: bytes, task_name: str) -> str:
+    """
+    Decode captured stdout bytes from a task as UTF-8 text, falling back to
+    PYTHONIOENCODING if configured, or raising ExecutionError.
+    """
+    try:
+        return captured_stdout.decode()
+    except UnicodeDecodeError as error:
+        if io_encoding := os.environ.get("PYTHONIOENCODING"):
+            with contextlib.suppress(UnicodeDecodeError, LookupError):
+                return captured_stdout.decode(io_encoding)
+        # Not chained, since the error's repr includes the output
+        raise ExecutionError(
+            f"Output of task {task_name!r} could not be decoded as UTF-8 text "
+            f"({error.reason} at byte {error.start})"
+        ) from None
+
+
+def format_task_output(
+    captured_output: str,
+    *,
+    collapse_whitespace: bool = True,
+) -> str:
+    """
+    Format decoded task output for consumption by another task.
+
+    By default new lines are replaced with whitespace similar to how unquoted
+    command interpolation works in bash. Pass collapse_whitespace=False to
+    retrieve the raw output unmodified, e.g. for parsing as an env file.
+    """
+    if not collapse_whitespace:
+        return captured_output
+    return re.sub(r"\s+", " ", captured_output.strip("\r\n"))
+
+
 class PoeProcess:
     """
     Wraps asyncio.subprocess.Process with poe-specific metadata for shutdown handling.
@@ -49,6 +85,7 @@ class PoeProcess:
         self._process = process
         self.no_console_ctrl = no_console_ctrl
         self.shutdown_urgency = 0
+        self.captured_output: str | None = None
         self._io = io
 
     @property
@@ -583,7 +620,9 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
 
         if self.capture_stdout is True:
             captured_stdout = b"".join([chunk async for chunk in process.read_output()])
-            self.context.save_task_output(self.invocation, captured_stdout)
+            process.captured_output = decode_task_output(
+                captured_stdout, self.invocation[0]
+            )
 
         return process
 

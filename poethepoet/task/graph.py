@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 class TaskExecutionNode:
     task: PoeTask
     direct_dependants: list[TaskExecutionNode]
-    direct_dependencies: set[tuple[str, ...]]
+    direct_dependencies: set[tuple[tuple[str, ...], bool]]
     path_dependants: tuple[str, ...]
     capture_stdout: bool
 
@@ -34,8 +34,8 @@ class TaskExecutionNode:
         return not self.task.has_deps()
 
     @property
-    def identifier(self) -> tuple[str, ...]:
-        return self.task.invocation
+    def identifier(self) -> tuple[tuple[str, ...], bool]:
+        return (self.task.invocation, self.capture_stdout)
 
 
 class TaskExecutionGraph:
@@ -113,7 +113,7 @@ class TaskExecutionGraph:
         for capture_stdout, task in node.task.iter_upstream_tasks(
             self._context, parent_env
         ):
-            node.direct_dependencies.add(task.invocation)
+            node.direct_dependencies.add((task.invocation, capture_stdout))
 
             if task.name in node.path_dependants:
                 # path_dependants is ordered nearest first, so the cycle is the

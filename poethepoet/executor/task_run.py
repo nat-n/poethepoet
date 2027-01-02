@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from ..helpers.eventloop import async_iter_merge, async_noop
 from ..shutdown import stop_process
+from .base import format_task_output
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -86,6 +87,7 @@ class PoeTaskRun:
     ):
         self.name = name
         self.named = named
+        self.captured_output: str | None = None
         # For each named task (not an inline subtask) that this task run runs within,
         # how many times it does
         self.recursions: Mapping[str, int] = {}
@@ -399,11 +401,24 @@ class PoeTaskRun:
             int(self._force_failure),
         )
 
+    def get_captured_output(self, collapse_whitespace: bool = True) -> str:
+        """
+        Return the captured stdout of this task run, or an empty string if none was
+        captured.
+        """
+        if self.captured_output is None:
+            return ""
+        return format_task_output(
+            self.captured_output, collapse_whitespace=collapse_whitespace
+        )
+
     async def add_process(
         self, process: PoeProcess, finalize: bool = False
     ) -> PoeTaskRun:
         if self._finalized:
             raise RuntimeError("Cannot add process to completed PoeTaskRun")
+        if process.captured_output is not None:
+            self.captured_output = process.captured_output
         self._processes.append(process)
         if finalize:
             self._finalized = True

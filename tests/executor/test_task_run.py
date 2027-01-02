@@ -466,3 +466,38 @@ async def test_events_report_children_that_are_already_done(fake_poe_process):
         ("PoeTaskRunCompletion", "finished"),
         ("PoeTaskRunError", "failing"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_captured_output_survives_freeze(fake_poe_process):
+    """
+    Freezing a finished task run drops its subtree but keeps its own captured output
+    so a downstream consumer can still read it
+    """
+    task_run = PoeTaskRun("producer")
+    assert task_run.get_captured_output() == ""
+    process = fake_poe_process(0)
+    process.captured_output = "hello\nworld\n"
+    await task_run.add_process(process, finalize=True)
+    await task_run.wait()
+
+    assert task_run.get_captured_output() == "hello world"
+    assert task_run.get_captured_output(collapse_whitespace=False) == "hello\nworld\n"
+
+
+def test_decode_task_output(monkeypatch):
+    from poethepoet.exceptions import ExecutionError
+    from poethepoet.executor.base import decode_task_output
+
+    assert decode_task_output(b"hello", "task") == "hello"
+
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    with pytest.raises(ExecutionError, match="could not be decoded as UTF-8 text"):
+        decode_task_output(b"\xff", "bad_task")
+
+    monkeypatch.setenv("PYTHONIOENCODING", "latin-1")
+    assert decode_task_output(b"\xe9", "latin_task") == "\xe9"
+
+    monkeypatch.setenv("PYTHONIOENCODING", "no-such-encoding")
+    with pytest.raises(ExecutionError, match="could not be decoded as UTF-8 text"):
+        decode_task_output(b"\xff", "bad_encoding_task")

@@ -850,3 +850,163 @@ def test_uses_env_output_is_expanded_for_each_consumer(run_poe, env_precedence_p
     ]
     assert result.capture.count("Poe <= poe_test_echo_lines") == 1
     assert result.stderr == ""
+
+
+def test_uses_does_not_read_stale_output_from_earlier_run(temp_pyproject, run_poe):
+    """
+    A consumer that runs again gets empty output when its dependency fails to produce
+    output on the second run, rather than reading the output from the first run
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.all]
+        sequence = ["consumer", "cleanup", "consumer"]
+
+        [tool.poe.tasks.cleanup]
+        script = "shutil:rmtree('work')"
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo got:${VALUE}"
+        uses = { VALUE = "dep" }
+
+        [tool.poe.tasks.dep]
+        ref = "once_wrapper"
+        ignore_fail = true
+
+        [tool.poe.tasks.once_wrapper]
+        cmd = "poe_test_echo fresh"
+        deps = ["once"]
+
+        [tool.poe.tasks.once]
+        cmd = "poe_test_echo ok"
+        cwd = "work"
+        """)
+    (project_path / "work").mkdir()
+    result = run_poe("all", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "ok\ngot:fresh\ngot:\n"
+
+
+def test_uses_env_does_not_read_stale_output_from_earlier_run(temp_pyproject, run_poe):
+    """
+    A uses_env consumer that runs again does not inherit env vars parsed from an
+    earlier run's output when its dependency fails to produce output on the second run
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.all]
+        sequence = ["consumer", "cleanup", "consumer"]
+
+        [tool.poe.tasks.cleanup]
+        script = "shutil:rmtree('work')"
+
+        [tool.poe.tasks.consumer]
+        expr = "'got:' + os.environ.get('FRESH_VAL', '')"
+        imports = ["os"]
+        uses_env = "dep"
+
+        [tool.poe.tasks.dep]
+        ref = "once_wrapper"
+        ignore_fail = true
+
+        [tool.poe.tasks.once_wrapper]
+        cmd = "poe_test_echo FRESH_VAL=yes"
+        deps = ["once"]
+
+        [tool.poe.tasks.once]
+        cmd = "poe_test_echo ok"
+        cwd = "work"
+        """)
+    (project_path / "work").mkdir()
+    result = run_poe("all", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "ok\ngot:yes\ngot:\n"
+
+
+def test_uses_env_handles_empty_output_from_missing_dep(temp_pyproject, run_poe):
+    """
+    uses_env treats a dependency that saved no output as empty rather than failing
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.missing]
+        cmd = "no_such_executable_for_poe_tests"
+
+        [tool.poe.tasks.dep]
+        ref = "missing"
+        ignore_fail = true
+
+        [tool.poe.tasks.consumer]
+        expr = "'got:' + os.environ.get('MISSING_VAL', '')"
+        imports = ["os"]
+        uses_env = "dep"
+        """)
+    result = run_poe("consumer", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "got:\n"
+
+
+def test_uses_of_a_task_that_is_also_a_plain_dep_with_deps(temp_pyproject, run_poe):
+    """
+    A task that is both a plain dep and a uses source appears twice in the graph,
+    once captured and once not. It runs once for each, even when it has deps.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.pre]
+        cmd = "poe_test_echo pre"
+
+        [tool.poe.tasks.dep]
+        cmd = "poe_test_echo value"
+        deps = ["pre"]
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo got ${VALUE}"
+        deps = ["dep"]
+        uses = { VALUE = "dep" }
+        """)
+    result = run_poe("consumer", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "pre\nvalue\ngot value\n"
+
+
+@pytest.mark.asyncio
+async def test_get_dependency_values_raises_for_missing_dep():
+    """
+    A uses or uses_env dependency missing from dependency_runs raises ExecutionError
+    instead of silently evaluating to an empty string.
+    """
+    import asyncio
+
+    from poethepoet.config import PoeConfig
+    from poethepoet.context import RunContext
+    from poethepoet.exceptions import ExecutionError
+    from poethepoet.io import PoeIO
+    from poethepoet.ui import PoeUi
+
+    context = RunContext(
+        config=PoeConfig(),
+        ui=PoeUi(io=PoeIO.get_default_io()),
+        env={},
+        dry=False,
+        poe_active=None,
+        loop=asyncio.get_running_loop(),
+    )
+    with pytest.raises(
+        ExecutionError,
+        match="No captured output from task 'missing' for task 'consumer'",
+    ):
+        context._get_dependency_values(
+            {"VALUE": ("missing",)},
+            [],
+            {},
+            {},
+            task_name="consumer",
+        )
+    with pytest.raises(
+        ExecutionError,
+        match="No captured output from task 'missing_env' for task 'consumer'",
+    ):
+        context._get_dependency_values(
+            {},
+            [("missing_env",)],
+            {},
+            {},
+            task_name="consumer",
+        )

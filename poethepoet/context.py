@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import re
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from .config.primitives import ExecutorConfig
@@ -19,6 +17,7 @@ if TYPE_CHECKING:
     from .config import PoeConfig
     from .env.task_env import TaskEnv
     from .executor.base import PoeProcess
+    from .executor.task_run import PoeTaskRun
     from .ui import PoeUi
 
 
@@ -27,14 +26,6 @@ class ContextProtocol(Protocol):
     exec_cache: dict[str, Any]
     ui: PoeUi | None
     enable_output_streaming: bool
-
-    def save_task_output(self, invocation: tuple[str, ...], captured_stdout: bytes): ...
-
-    def has_task_output(self, invocation: tuple[str, ...]) -> bool: ...
-
-    def get_task_output(
-        self, invocation: tuple[str, ...], collapse_whitespace: bool = True
-    ) -> str: ...
 
     def get_executor(
         self,
@@ -81,7 +72,6 @@ class RunContext:
         self.poe_active = poe_active
         self.multistage = multistage
         self.exec_cache = {}
-        self._task_outputs = TaskOutputCache()
         self._loop = loop or asyncio.get_event_loop()
         self._shutdown_manager = ShutdownManager(self._loop, self.ui.io)
 
@@ -185,7 +175,10 @@ class RunContext:
         self,
         uses_invocations: Mapping[str, tuple[str, ...]],
         uses_env_invocations: Sequence[tuple[str, ...]],
+        dependency_runs: Mapping[tuple[str, ...], PoeTaskRun],
         base_env: Mapping[str, str],
+        *,
+        task_name: str | None = None,
     ) -> dict[str, str]:
         """
         Resolve the environment variables contributed by a task's uses and uses_env
@@ -199,10 +192,15 @@ class RunContext:
         from .env.parse import parse_env_file
 
         result: dict[str, str] = {}
+        consumer = f" for task {task_name!r}" if task_name else ""
         for invocation in uses_env_invocations:
-            output = self.get_task_output(
-                invocation, collapse_whitespace=False
-            ).replace("\r\n", "\n")
+            if (dep_run := dependency_runs.get(invocation)) is None:
+                raise ExecutionError(
+                    f"No captured output from task {invocation[0]!r}{consumer}"
+                )
+            output = dep_run.get_captured_output(collapse_whitespace=False).replace(
+                "\r\n", "\n"
+            )
             try:
                 result.update(parse_env_file(output, base_env={**base_env, **result}))
             except ValueError as error:
@@ -211,19 +209,12 @@ class RunContext:
                     f"{invocation[0]!r} as an env file: {error.args[0]}"
                 ) from error
         for var_name, invocation in uses_invocations.items():
-            result[var_name] = self.get_task_output(invocation)
+            if (dep_run := dependency_runs.get(invocation)) is None:
+                raise ExecutionError(
+                    f"No captured output from task {invocation[0]!r}{consumer}"
+                )
+            result[var_name] = dep_run.get_captured_output()
         return result
-
-    def save_task_output(self, invocation: tuple[str, ...], captured_stdout: bytes):
-        self._task_outputs.save_task_output(invocation, captured_stdout)
-
-    def has_task_output(self, invocation: tuple[str, ...]) -> bool:
-        return self._task_outputs.has_task_output(invocation)
-
-    def get_task_output(
-        self, invocation: tuple[str, ...], collapse_whitespace: bool = True
-    ) -> str:
-        return self._task_outputs.get_task_output(invocation, collapse_whitespace)
 
     def get_executor(
         self,
@@ -384,21 +375,8 @@ class InitializationContext:
     enable_output_streaming: bool = False
 
     def __init__(self, config: PoeConfig):
-        self._captured_stdout: dict[tuple[str, ...], str] = {}
         self.config = config
         self.exec_cache = {}
-        self._task_outputs = TaskOutputCache()
-
-    def save_task_output(self, invocation: tuple[str, ...], captured_stdout: bytes):
-        self._task_outputs.save_task_output(invocation, captured_stdout)
-
-    def has_task_output(self, invocation: tuple[str, ...]) -> bool:
-        return self._task_outputs.has_task_output(invocation)
-
-    def get_task_output(
-        self, invocation: tuple[str, ...], collapse_whitespace: bool = True
-    ) -> str:
-        return self._task_outputs.get_task_output(invocation, collapse_whitespace)
 
     def get_executor(
         self,
@@ -439,50 +417,3 @@ class InitializationContext:
             dry=False,
             io=io or self.ui.io if self.ui else PoeIO.get_default_io(),
         )
-
-
-class TaskOutputCache:
-    _captured_stdout: dict[tuple[str, ...], str]
-
-    def __init__(self):
-        self._captured_stdout = {}
-
-    def save_task_output(self, invocation: tuple[str, ...], captured_stdout: bytes):
-        """
-        Store the stdout data from a task so that it can be reused by other tasks
-        """
-        try:
-            self._captured_stdout[invocation] = captured_stdout.decode()
-        except UnicodeDecodeError as error:
-            # Attempt to recover in case a specific encoding is configured
-            if io_encoding := os.environ.get("PYTHONIOENCODING"):
-                with suppress(UnicodeDecodeError, LookupError):
-                    self._captured_stdout[invocation] = captured_stdout.decode(
-                        io_encoding
-                    )
-                    return
-            # Not chained, since the error's repr includes the output
-            raise ExecutionError(
-                f"Output of task {invocation[0]!r} could not be decoded as UTF-8 text "
-                f"({error.reason} at byte {error.start})"
-            ) from None
-
-    def has_task_output(self, invocation: tuple[str, ...]) -> bool:
-        """
-        Check whether there exists stored output for this invocation
-        """
-        return invocation in self._captured_stdout
-
-    def get_task_output(
-        self, invocation: tuple[str, ...], collapse_whitespace: bool = True
-    ) -> str:
-        """
-        Get the stored stdout data from a task so that it can be reused by other tasks
-
-        By default new lines are replaced with whitespace similar to how unquoted
-        command interpolation works in bash. Pass collapse_whitespace=False to
-        retrieve the raw output unmodified, e.g. for parsing as an env file.
-        """
-        if not collapse_whitespace:
-            return self._captured_stdout[invocation]
-        return re.sub(r"\s+", " ", self._captured_stdout[invocation].strip("\r\n"))

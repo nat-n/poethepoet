@@ -747,3 +747,38 @@ def test_ref_reports_malformed_parameter_expansion(temp_pyproject, run_poe):
     assert "Error: Couldn't parse content of task 'r'\n" in result.capture
     assert "Bad substitution" in result.capture
     assert result.stdout == ""
+
+
+def test_ref_with_ignore_fail_does_not_reuse_stale_output(temp_pyproject, run_poe):
+    """
+    When a ref's target fails in its dependency graph on a later run and ignore_fail
+    swallows the error, the ref produces empty output rather than reusing the earlier
+    run's captured output
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.all]
+        sequence = ["consumer", "cleanup", "consumer"]
+
+        [tool.poe.tasks.cleanup]
+        script = "shutil:rmtree('work')"
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo got:${VALUE}"
+        uses = { VALUE = "r" }
+
+        [tool.poe.tasks.r]
+        ref = "target"
+        ignore_fail = true
+
+        [tool.poe.tasks.target]
+        cmd = "poe_test_echo fresh"
+        deps = ["dep"]
+
+        [tool.poe.tasks.dep]
+        cmd = "poe_test_echo ok"
+        cwd = "work"
+        """)
+    (project_path / "work").mkdir()
+    result = run_poe("all", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "ok\ngot:fresh\ngot:\n"

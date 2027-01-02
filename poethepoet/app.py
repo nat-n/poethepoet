@@ -304,6 +304,8 @@ class PoeThePoet:
         task: PoeTask,
         context: RunContext | None = None,
         abort_message: str | None = None,
+        dependency_runs: Mapping[tuple[str, ...], PoeTaskRun] | None = None,
+        captured_runs: dict[tuple[str, ...], PoeTaskRun] | None = None,
     ) -> int:
         """
         Run the task and return the exit code for it. If an abort_message is given,
@@ -313,7 +315,11 @@ class PoeThePoet:
         async with self.run_context(existing=context) as context:
             task_run: PoeTaskRun | None = None
             try:
-                task_run = await task.run(context=context)
+                task_run = await task.run(
+                    context=context, dependency_runs=dependency_runs
+                )
+                if captured_runs is not None and task.capture_stdout is True:
+                    captured_runs[task.invocation] = task_run
                 await task_run.wait(suppress_errors=False)
                 if abort_message is not None:
                     if task_run.has_failure:
@@ -353,13 +359,16 @@ class PoeThePoet:
                 self.ui.print_error(error=error)
                 return 1
 
+            captured_runs: dict[tuple[str, ...], PoeTaskRun] = {}
             plan = graph.get_execution_plan()
 
             for stage in plan:
                 for stage_task in stage:
                     if stage_task == task:
                         # The final sink task gets special treatment
-                        return await self._run_task(stage_task, context)
+                        return await self._run_task(
+                            stage_task, context, dependency_runs=captured_runs
+                        )
 
                     if exit_code := await self._run_task(
                         stage_task,
@@ -367,6 +376,8 @@ class PoeThePoet:
                         abort_message=(
                             f"Task graph aborted after failed task {stage_task.name!r}"
                         ),
+                        dependency_runs=captured_runs,
+                        captured_runs=captured_runs,
                     ):
                         return exit_code
         return 0

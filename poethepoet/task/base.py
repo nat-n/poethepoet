@@ -726,6 +726,7 @@ class PoeTask(metaclass=MetaPoeTask):
         self,
         context: RunContext,
         parent_env: TaskEnv | None = None,
+        dependency_runs: Mapping[tuple[str, ...], PoeTaskRun] | None = None,
     ) -> PoeTaskRun:
         """
         Run this task
@@ -777,6 +778,8 @@ class PoeTask(metaclass=MetaPoeTask):
                 context._get_dependency_values,
                 upstream_invocations["uses"],
                 upstream_invocations["uses_env"],
+                dependency_runs or {},
+                task_name=self.name,
             ),
         )
 
