@@ -193,7 +193,7 @@ Available tags: `{name}`, `{index}`, `{color_start}`, `{color_end}`
 
 Set `prefix_stderr = true` to also prefix each line of stderr (off by default, so stderr stays attached to the terminal and unbuffered), or pass a string such as `prefix_stderr = "err:{name}"` to use a different stderr prefix (a suffix can be cut off by `prefix_max`). When enabled, stderr keeps the same color as stdout and respects `prefix_max`/`prefix_template`; an empty string or `true` with `prefix = false` leaves stderr unprefixed. Subtasks with `capture_stdout` set do not get their stderr prefixed, and `output_mode = "buffer"` holds back stderr too when `prefix_stderr` is on.
 
-**output_mode**: by default each subtask's output is streamed line-by-line as it arrives, so lines from different tasks interleave. Set `output_mode = "buffer"` to hold each subtask's stdout and print it as one contiguous block when that subtask finishes:
+**output_mode**: by default each subtask's output is streamed line-by-line as it arrives, so lines from different tasks interleave. Set `output_mode = "buffer"` to hold each subtask's stdout and print it as one contiguous block when that subtask finishes. With `buffer_prefix = "header"` (only for `output_mode = "buffer"`) the prefix is printed once on its own line and the block follows as the subtask wrote it, instead of a prefix on every line:
 
 ```toml
 [tool.poe.tasks.check]
