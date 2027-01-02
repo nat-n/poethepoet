@@ -90,10 +90,11 @@ class ParallelTask(PoeTask):
         interpreted as. By default this matches the project-level
         `default_array_item_task_type` setting.
         """
-        output_mode: Literal["stream", "buffer"] = "stream"
+        output_mode: Literal["stream", "buffer", "buffer-headers"] = "stream"
         """
-        Controls how leaf-task stdout is emitted: either streamed line-by-line
-        or buffered output on task completion.
+        Controls how leaf-task stdout is emitted: streamed line-by-line, buffered
+        output on task completion with a prefix on each line, or buffered output
+        with the prefix printed once as a header line before the unprefixed block.
         """
 
         prefix: str | Literal[False] = "{name}"
@@ -111,15 +112,6 @@ class ParallelTask(PoeTask):
         """
         Specifies a template for how the prefix is applied after truncating it to
         the prefix_max length.
-        """
-
-        buffer_prefix: Literal["line", "header"] = "line"
-        """
-        How a buffered subtask is prefixed. "line" (the default) puts the prefix
-        at the start of every line. "header" prints the prefix once, on its own
-        line, and then the buffered output as the subtask wrote it, so a line
-        that already fills the terminal is not pushed wider by the prefix.
-        Only applies when output_mode is "buffer".
         """
 
         prefix_stderr: str | bool = False
@@ -473,29 +465,29 @@ class ParallelTask(PoeTask):
         output = sys.stderr if stream == "stderr" else sys.stdout
         write = output.buffer.write
         flush = output.flush
-        if self.spec.options.output_mode == "buffer":
+        if self.spec.options.output_mode in ("buffer", "buffer-headers"):
             buffered_lines: list[bytes] = []
             buffered_size = 0
+            use_headers = self.spec.options.output_mode == "buffer-headers"
             # A header is printed once, ahead of the first flush, so a subtask
             # that writes nothing doesn't get an empty header line.
-            header = (
-                prefix
-                if self.spec.options.buffer_prefix == "header" and prefix
-                else b""
-            )
+            header = prefix if use_headers and prefix else b""
+            line_prefix = b"" if use_headers else prefix
             try:
                 async for line in self._iter_output_lines(subproc, task_name, stream):
                     buffered_lines.append(line)
                     buffered_size += len(line)
                     if buffered_size >= BUFFERED_STDOUT_LIMIT:
                         self._flush_output_buffer(
-                            write, flush, prefix, buffered_lines, header
+                            write, flush, line_prefix, buffered_lines, header
                         )
                         header = b""
                         buffered_lines = []
                         buffered_size = 0
             finally:
-                self._flush_output_buffer(write, flush, prefix, buffered_lines, header)
+                self._flush_output_buffer(
+                    write, flush, line_prefix, buffered_lines, header
+                )
             return
 
         if prefix:

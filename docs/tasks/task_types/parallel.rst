@@ -43,8 +43,8 @@ The following options are also accepted:
 **default_item_type** : ``str`` :ref:`📖<Changing the default item type>`
   Change the task type that is applied to string array items in this parallel group.
 
-**output_mode** : ``Literal["stream", "buffer"]`` :ref:`📖<Buffer subtask output>`
-  Controls how subtask stdout is handled. The default ``stream`` mode outputs each line as it arrives, while ``buffer`` keeps each task's stdout grouped together and prints it when the task subprocess completes.
+**output_mode** : ``Literal["stream", "buffer", "buffer-headers"]`` :ref:`📖<Buffer subtask output>`
+  Controls how subtask stdout is handled. The default ``stream`` mode outputs each line as it arrives, ``buffer`` keeps each task's stdout grouped together and prints it with a prefix on each line when the task subprocess completes, and ``buffer-headers`` prints the prefix once on its own line before the unprefixed block.
 
 **prefix** : ``str`` :ref:`📖<Customize output prefixing>`
   Set the prefix applied to each line of output from subtasks. By default this is the task name.
@@ -137,7 +137,7 @@ If you prefer the output from each task subprocess to print as one contiguous bl
   test-matrix.parallel = ["test-py310", "test-py311"]
   test-matrix.output_mode = "buffer"
 
-In buffered mode each flushed line still receives the configured prefix, but stdout (and stderr if ``prefix_stderr`` is set) is held back until the leaf task exits, fails, or is cancelled.
+In buffered mode each flushed line still receives the configured prefix, but stdout (and stderr if ``prefix_stderr`` is set) is held back until the leaf task exits, fails, or is cancelled. Use ``output_mode = "buffer-headers"`` to print the prefix once on its own line and leave the buffered output lines unprefixed.
 
 To avoid unbounded memory use, Poe keeps up to approximately 4MiB of stdout per leaf task in memory. If adding another complete line would exceed that limit then the current buffered lines are flushed early and buffering continues with later output. Normally the buffer preserves whole lines from the source. However in case a single output line exceeds the 4MiB limit, the line will be broken.
 

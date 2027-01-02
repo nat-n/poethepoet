@@ -338,16 +338,15 @@ def test_parallel_task_buffered_output_without_trailing_newline(
     assert result.stdout == f"{prefix}{'Y' * line_size}"
 
 
-def test_parallel_task_buffered_output_header_prefix(run_poe_subproc, temp_pyproject):
-    # buffer_prefix = "header" prints the prefix once, then the output as the
-    # subtask wrote it, so the prefix width is not added to every line.
+def test_parallel_task_buffered_output_headers_mode(run_poe_subproc, temp_pyproject):
+    # output_mode = "buffer-headers" prints the prefix once, then the output as
+    # the subtask wrote it, so the prefix width is not added to every line.
     project_path = temp_pyproject("""
             [tool.poe.tasks.buffered_header]
             parallel = [
               { shell = "print('line-1'); print('line-2')", interpreter = "python" },
             ]
-            output_mode = "buffer"
-            buffer_prefix = "header"
+            output_mode = "buffer-headers"
         """)
 
     result = run_poe_subproc("buffered_header", cwd=project_path)
