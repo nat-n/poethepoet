@@ -477,7 +477,7 @@ async def test_captured_output_survives_freeze(fake_poe_process):
     task_run = PoeTaskRun("producer")
     assert task_run.get_captured_output() == ""
     process = fake_poe_process(0)
-    process.captured_stdout = "hello\nworld\n"
+    process.captured_output = "hello\nworld\n"
     await task_run.add_process(process, finalize=True)
     await task_run.wait()
 

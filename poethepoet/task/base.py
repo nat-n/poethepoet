@@ -779,6 +779,7 @@ class PoeTask(metaclass=MetaPoeTask):
                 upstream_invocations["uses"],
                 upstream_invocations["uses_env"],
                 dependency_runs or {},
+                task_name=self.name,
             ),
         )
 

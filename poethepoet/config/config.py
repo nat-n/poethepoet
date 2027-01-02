@@ -361,8 +361,8 @@ class PoeConfig:
             from ..executor.base import format_task_output
 
             script_result = (
-                format_task_output(subproc.captured_stdout)
-                if subproc.captured_stdout is not None
+                format_task_output(subproc.captured_output)
+                if subproc.captured_output is not None
                 else ""
             )
 

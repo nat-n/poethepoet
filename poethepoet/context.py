@@ -176,6 +176,8 @@ class RunContext:
         uses_env_invocations: Sequence[tuple[str, ...]],
         dependency_runs: Mapping[tuple[str, ...], PoeTaskRun],
         base_env: Mapping[str, str],
+        *,
+        task_name: str | None = None,
     ) -> dict[str, str]:
         """
         Resolve the environment variables contributed by a task's uses and uses_env
@@ -189,13 +191,14 @@ class RunContext:
         from .env.parse import parse_env_file
 
         result: dict[str, str] = {}
+        consumer = f" for task {task_name!r}" if task_name else ""
         for invocation in uses_env_invocations:
-            output = (
-                dep_run.get_captured_output(collapse_whitespace=False).replace(
-                    "\r\n", "\n"
+            if (dep_run := dependency_runs.get(invocation)) is None:
+                raise ExecutionError(
+                    f"No captured output from task {invocation[0]!r}{consumer}"
                 )
-                if (dep_run := dependency_runs.get(invocation)) is not None
-                else ""
+            output = dep_run.get_captured_output(collapse_whitespace=False).replace(
+                "\r\n", "\n"
             )
             try:
                 result.update(parse_env_file(output, base_env={**base_env, **result}))
@@ -205,11 +208,11 @@ class RunContext:
                     f"{invocation[0]!r} as an env file: {error.args[0]}"
                 ) from error
         for var_name, invocation in uses_invocations.items():
-            result[var_name] = (
-                dep_run.get_captured_output()
-                if (dep_run := dependency_runs.get(invocation)) is not None
-                else ""
-            )
+            if (dep_run := dependency_runs.get(invocation)) is None:
+                raise ExecutionError(
+                    f"No captured output from task {invocation[0]!r}{consumer}"
+                )
+            result[var_name] = dep_run.get_captured_output()
         return result
 
     def get_executor(

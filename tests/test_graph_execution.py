@@ -941,3 +941,72 @@ def test_uses_env_handles_empty_output_from_missing_dep(temp_pyproject, run_poe)
     result = run_poe("consumer", cwd=project_path)
     assert result.code == 0, result.capture
     assert result.stdout == "got:\n"
+
+
+def test_uses_of_a_task_that_is_also_a_plain_dep_with_deps(temp_pyproject, run_poe):
+    """
+    A task that is both a plain dep and a uses source appears twice in the graph,
+    once captured and once not. It runs once for each, even when it has deps.
+    """
+    project_path = temp_pyproject("""
+        [tool.poe.tasks.pre]
+        cmd = "poe_test_echo pre"
+
+        [tool.poe.tasks.dep]
+        cmd = "poe_test_echo value"
+        deps = ["pre"]
+
+        [tool.poe.tasks.consumer]
+        cmd = "poe_test_echo got ${VALUE}"
+        deps = ["dep"]
+        uses = { VALUE = "dep" }
+        """)
+    result = run_poe("consumer", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "pre\nvalue\ngot value\n"
+
+
+@pytest.mark.asyncio
+async def test_get_dependency_values_raises_for_missing_dep():
+    """
+    A uses or uses_env dependency missing from dependency_runs raises ExecutionError
+    instead of silently evaluating to an empty string.
+    """
+    import asyncio
+
+    from poethepoet.config import PoeConfig
+    from poethepoet.context import RunContext
+    from poethepoet.exceptions import ExecutionError
+    from poethepoet.io import PoeIO
+    from poethepoet.ui import PoeUi
+
+    context = RunContext(
+        config=PoeConfig(),
+        ui=PoeUi(io=PoeIO.get_default_io()),
+        env={},
+        dry=False,
+        poe_active=None,
+        loop=asyncio.get_running_loop(),
+    )
+    with pytest.raises(
+        ExecutionError,
+        match="No captured output from task 'missing' for task 'consumer'",
+    ):
+        context._get_dependency_values(
+            {"VALUE": ("missing",)},
+            [],
+            {},
+            {},
+            task_name="consumer",
+        )
+    with pytest.raises(
+        ExecutionError,
+        match="No captured output from task 'missing_env' for task 'consumer'",
+    ):
+        context._get_dependency_values(
+            {},
+            [("missing_env",)],
+            {},
+            {},
+            task_name="consumer",
+        )

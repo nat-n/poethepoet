@@ -413,8 +413,8 @@ class PoeTaskRun:
     ) -> PoeTaskRun:
         if self._finalized:
             raise RuntimeError("Cannot add process to completed PoeTaskRun")
-        if process.captured_stdout is not None:
-            self.captured_output = process.captured_stdout
+        if process.captured_output is not None:
+            self.captured_output = process.captured_output
         self._processes.append(process)
         if finalize:
             self._finalized = True

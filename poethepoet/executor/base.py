@@ -85,7 +85,7 @@ class PoeProcess:
         self._process = process
         self.no_console_ctrl = no_console_ctrl
         self.shutdown_urgency = 0
-        self.captured_stdout: str | None = None
+        self.captured_output: str | None = None
         self._io = io
 
     @property
@@ -585,7 +585,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
 
         if self.capture_stdout is True:
             captured_stdout = b"".join([chunk async for chunk in process.read_output()])
-            process.captured_stdout = decode_task_output(
+            process.captured_output = decode_task_output(
                 captured_stdout, self.invocation[0]
             )
 
