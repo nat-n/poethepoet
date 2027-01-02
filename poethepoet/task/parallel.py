@@ -90,10 +90,11 @@ class ParallelTask(PoeTask):
         interpreted as. By default this matches the project-level
         `default_array_item_task_type` setting.
         """
-        output_mode: Literal["stream", "buffer"] = "stream"
+        output_mode: Literal["stream", "buffer", "buffer-headers"] = "stream"
         """
-        Controls how leaf-task stdout is emitted: either streamed line-by-line
-        or buffered output on task completion.
+        Controls how leaf-task stdout is emitted: streamed line-by-line, buffered
+        output on task completion with a prefix on each line, or buffered output
+        with the prefix printed once as a header line before the unprefixed block.
         """
 
         prefix: str | Literal[False] = "{name}"
@@ -464,19 +465,29 @@ class ParallelTask(PoeTask):
         output = sys.stderr if stream == "stderr" else sys.stdout
         write = output.buffer.write
         flush = output.flush
-        if self.spec.options.output_mode == "buffer":
+        if self.spec.options.output_mode in ("buffer", "buffer-headers"):
             buffered_lines: list[bytes] = []
             buffered_size = 0
+            use_headers = self.spec.options.output_mode == "buffer-headers"
+            # A header is printed once, ahead of the first flush, so a subtask
+            # that writes nothing doesn't get an empty header line.
+            header = prefix if use_headers and prefix else b""
+            line_prefix = b"" if use_headers else prefix
             try:
                 async for line in self._iter_output_lines(subproc, task_name, stream):
                     buffered_lines.append(line)
                     buffered_size += len(line)
                     if buffered_size >= BUFFERED_STDOUT_LIMIT:
-                        self._flush_output_buffer(write, flush, prefix, buffered_lines)
+                        self._flush_output_buffer(
+                            write, flush, line_prefix, buffered_lines, header
+                        )
+                        header = b""
                         buffered_lines = []
                         buffered_size = 0
             finally:
-                self._flush_output_buffer(write, flush, prefix, buffered_lines)
+                self._flush_output_buffer(
+                    write, flush, line_prefix, buffered_lines, header
+                )
             return
 
         if prefix:
@@ -544,14 +555,21 @@ class ParallelTask(PoeTask):
         flush: Callable[[], None],
         prefix: bytes,
         buffered_lines: Sequence[bytes],
+        header: bytes = b"",
     ) -> None:
         """
         Write the buffered lines as a single atomic chunk, prefixing each line.
+
+        header, when set, is written once on its own line and the lines follow
+        unprefixed. It is only set for the first flush of a subtask.
         """
         if not buffered_lines:
             return
 
-        write(prefix + prefix.join(buffered_lines))
+        if header:
+            write(header.rstrip(b" ") + b"\n" + b"".join(buffered_lines))
+        else:
+            write(prefix + prefix.join(buffered_lines))
         flush()
 
     @classmethod

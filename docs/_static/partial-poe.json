@@ -945,8 +945,8 @@
         },
         "output_mode": {
           "default": "stream",
-          "description": "Controls how leaf-task stdout is emitted: either streamed line-by-line\nor buffered output on task completion.",
-          "enum": ["stream", "buffer"],
+          "description": "Controls how leaf-task stdout is emitted: streamed line-by-line, buffered\noutput on task completion with a prefix on each line, or buffered output\nwith the prefix printed once as a header line before the unprefixed block.",
+          "enum": ["stream", "buffer", "buffer-headers"],
           "type": "string"
         },
         "parallel": {
@@ -1088,8 +1088,8 @@
         },
         "output_mode": {
           "default": "stream",
-          "description": "Controls how leaf-task stdout is emitted: either streamed line-by-line\nor buffered output on task completion.",
-          "enum": ["stream", "buffer"],
+          "description": "Controls how leaf-task stdout is emitted: streamed line-by-line, buffered\noutput on task completion with a prefix on each line, or buffered output\nwith the prefix printed once as a header line before the unprefixed block.",
+          "enum": ["stream", "buffer", "buffer-headers"],
           "type": "string"
         },
         "parallel": {
