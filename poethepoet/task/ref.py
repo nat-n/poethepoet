@@ -7,10 +7,13 @@ from ..exceptions import ConfigValidationError, ExecutionError, PoeException
 from .base import PoeTask, TaskContext
 
 if TYPE_CHECKING:
+    from typing import Annotated
+
     from ..config import PoeConfig
     from ..context import RunContext
     from ..env.task_env import TaskEnv
     from ..executor.task_run import PoeTaskRun
+    from ..options.annotations import Metadata
     from .base import TaskSpecFactory
 
 
@@ -28,6 +31,14 @@ class RefTask(PoeTask):
         will return exit code 0.
         """
 
+        project: Annotated[str, Metadata(pattern=r"\S")] | None = None
+        """
+        Path to another poe project (a directory or a config file) in which to look up
+        and run the referenced task, with that project's own config, env and executor.
+        Relative to the project root unless absolute. Environment variables can be used
+        in the format ${VAR_NAME}.
+        """
+
         def validate(self):
             """
             Validation rules that don't require any extra context go here.
@@ -35,6 +46,11 @@ class RefTask(PoeTask):
             if self.executor is not None:
                 raise ConfigValidationError(
                     "Option 'executor' cannot be set on a ref task"
+                )
+            if self.project and self.cwd:
+                raise ConfigValidationError(
+                    "'project' and 'cwd' options"
+                    " cannot be both provided on the same task."
                 )
 
     @classmethod
@@ -49,6 +65,14 @@ class RefTask(PoeTask):
         fragment["properties"].pop("executor", None)
         # The content must name a task to run
         fragment["properties"]["ref"]["pattern"] = r"\S"
+        fragment["if"] = {"required": ["project"], "additionalProperties": True}
+        # Encode the forbidden property as `{cwd: false}` rather than
+        # `{not: {required: [cwd]}}`: semantically identical, but the later fails
+        # ajv's strictRequired in schemastore
+        fragment["then"] = {
+            "properties": {"cwd": False},
+            "additionalProperties": True,
+        }
         return fragment
 
     class TaskSpec(PoeTask.TaskSpec):
@@ -61,6 +85,11 @@ class RefTask(PoeTask):
             """
 
             task_name_ref = self._get_target_name()
+
+            if self.options.project:
+                # The target lives in another project that is not loaded here, so
+                # the remaining checks are deferred to run time
+                return
 
             if task_name_ref not in task_specs:
                 raise ConfigValidationError(
@@ -112,6 +141,10 @@ class RefTask(PoeTask):
             captured only if its target can. Other options use the default.
             """
             if option_name == "capture_stdout":
+                if self.options.project:
+                    # Target is in another project and unknown at load time
+                    return True
+
                 _seen = _seen or set()
                 if id(self) in _seen:
                     # Already visited in a ref cycle; the rest of the cycle decides
@@ -167,6 +200,12 @@ class RefTask(PoeTask):
         else:
             ref_invocation = (*invocation_tokens, *extra_args)
 
+        if self.spec.options.project:
+            await self._run_in_project(
+                self.spec.options.project, ref_invocation, context, env, task_state
+            )
+            return
+
         task_spec = self.ctx.specs.get(ref_invocation[0])
         task = task_spec.create_task(
             invocation=ref_invocation,
@@ -198,20 +237,142 @@ class RefTask(PoeTask):
                 raise
         self._save_captured_output(context, task)
 
-    def _save_captured_output(self, context: RunContext, task: PoeTask):
+    async def _run_in_project(
+        self,
+        project: str,
+        ref_invocation: tuple[str, ...],
+        context: RunContext,
+        env: TaskEnv,
+        task_state: PoeTaskRun,
+    ):
         """
-        The referenced task's output is saved under its own invocation, so save it
-        for this ref task too, e.g. for a task that uses this one. If the referenced
-        task saved no output, e.g. because it failed to start and that was ignored,
-        save empty output.
+        Run the referenced task in the project given by the project option, with that
+        project's own config, env and executor, in a child of the given context.
+        """
+        from .project_ref import (
+            build_target_context,
+            resolve_project_path,
+            run_target,
+        )
+
+        target_name = ref_invocation[0] if ref_invocation else ""
+        project_display = project
+        start_failure: Exception | None = None
+
+        def stacked_error(error: Exception) -> ExecutionError:
+            """
+            Stack the given failure of the target under a headline naming this task and
+            the target's project.
+            """
+            target_display = repr(target_name) if target_name else "its referenced task"
+            return ExecutionError(
+                f"Task {self.name!r} could not run {target_display}"
+                f" in project {project_display}",
+                error,
+            )
+
+        def start_error(error: Exception) -> Exception:
+            """
+            Stack the given failure to start the target, and record it so that
+            ignore_fail can't swallow it.
+            """
+            nonlocal start_failure
+            start_failure = stacked_error(error)
+            return start_failure
+
+        try:
+            filled_project = env.parse_option_template(
+                project, option="project", task_name=self.name
+            ).resolve(env)
+            if not filled_project.strip():
+                # Resolving a blank path would silently run the task in this project
+                raise ExecutionError("Project path is empty after templating")
+            project_display = filled_project
+            if not target_name:
+                raise ExecutionError("Task reference is empty after templating")
+            project_path = resolve_project_path(project_display, self.ctx.config)
+            loaded_project = await context.get_loaded_project(project_path, self.ctx.io)
+            child_context = context.for_project(
+                loaded_project.config, env.get_subprocess_env_vars()
+            )
+
+            if target_name not in loaded_project.config.get_tasks():
+                raise ExecutionError(f"Unrecognized task {target_name!r}")
+
+            task_spec = loaded_project.specs.get(target_name)
+            if task_spec.options.get("use_exec", False):
+                raise ExecutionError(
+                    "Illegal reference to task with "
+                    f"'use_exec' set to true: {target_name!r}"
+                )
+            if (capture_stdout := self.capture_stdout) and isinstance(
+                capture_stdout, str
+            ):
+                # The file path belongs to this ref, so fill it from this ref's env and
+                # resolve it against this project, as for an in-project ref
+                capture_stdout = self.ctx.config.project_dir.joinpath(
+                    env.parse_option_template(
+                        capture_stdout, option="capture_stdout", task_name=self.name
+                    ).resolve(env)
+                )
+            if capture_stdout and not task_spec.accepts_option(
+                "capture_stdout", loaded_project.specs
+            ):
+                raise ExecutionError(
+                    "Option 'capture_stdout' cannot be set "
+                    f"on a ref task referencing {task_spec.task_type.__key__!r} task: "
+                    f"{target_name!r}"
+                )
+
+            task = task_spec.create_task(
+                invocation=ref_invocation,
+                ctx=build_target_context(loaded_project, task_spec, self.ctx),
+                capture_stdout=capture_stdout,
+            )
+        except (PoeException, ExecutionError) as error:
+            raise start_error(error)
+
+        try:
+            await run_target(
+                task,
+                child_context,
+                task_state,
+                start_error=start_error,
+                run_error=stacked_error,
+            )
+        except ExecutionError as error:
+            # As for an in-project ref, ignore_fail covers failures of the target's
+            # run (including poe errors stacked by run_error), but never a failure to
+            # start it
+            if error is start_failure or not self.spec.options.ignore_fail:
+                raise
+            self._warn_subtask_failure(context, error.msg)
+
+        if task.has_deps():
+            # As for the in-project graph path, finalize once the graph has run
+            await task_state.finalize()
+        self._save_captured_output(context, task, source_context=child_context)
+
+    def _save_captured_output(
+        self,
+        context: RunContext,
+        task: PoeTask,
+        source_context: RunContext | None = None,
+    ):
+        """
+        The referenced task's output is saved under its own invocation, in the
+        source_context if it ran in another project, so save it for this ref task too,
+        e.g. for a task that uses this one. If the referenced task saved no output, e.g.
+        because it failed to start and that was ignored, save empty output.
         """
         if self.capture_stdout is not True or context.dry:
             return
+        source = source_context or context
         context.save_task_output(
             self.invocation,
             (
-                context.get_task_output(task.invocation, collapse_whitespace=False)
-                if context.has_task_output(task.invocation)
+                source.get_task_output(task.invocation, collapse_whitespace=False)
+                if source.has_task_output(task.invocation)
                 else ""
             ).encode(),
         )
@@ -256,6 +417,7 @@ class RefTask(PoeTask):
                         )
                     execution_error = ExecutionError(message)
                     execution_error.cause = error.cause
+                    execution_error.causes = (error.cause,) if error.cause else ()
                     raise execution_error from error.__cause__
                 if dep_task.has_failure:
                     raise ExecutionError(

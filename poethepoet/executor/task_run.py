@@ -14,6 +14,7 @@ if TYPE_CHECKING:
         Callable,
         Collection,
         Coroutine,
+        Hashable,
         Iterator,
         Mapping,
     )
@@ -83,12 +84,16 @@ class PoeTaskRun:
         name: str,
         task_callable: Callable[[PoeTaskRun], Coroutine] = async_noop,
         named: bool = True,
+        recursion_key: Hashable | None = None,
     ):
         self.name = name
         self.named = named
-        # For each named task (not an inline subtask) that this task run runs within,
-        # how many times it does
-        self.recursions: Mapping[str, int] = {}
+        # Identifies the task among those of every project in this run, since tasks in
+        # different projects may have the same name
+        self.recursion_key = name if recursion_key is None else recursion_key
+        # For the recursion_key of each named task (not an inline subtask) that this
+        # task run runs within, how many times it does
+        self.recursions: Mapping[Hashable, int] = {}
         self.asyncio_task = asyncio.create_task(
             task_callable(self), name=f"PoeTaskRun:{self.name}"
         )
@@ -128,7 +133,8 @@ class PoeTaskRun:
         self.recursions = (
             {
                 **parent.recursions,
-                parent.name: parent.recursions.get(parent.name, 0) + 1,
+                parent.recursion_key: parent.recursions.get(parent.recursion_key, 0)
+                + 1,
             }
             if parent.named
             else parent.recursions

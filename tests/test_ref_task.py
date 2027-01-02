@@ -747,3 +747,30 @@ def test_ref_reports_malformed_parameter_expansion(temp_pyproject, run_poe):
     assert "Error: Couldn't parse content of task 'r'\n" in result.capture
     assert "Bad substitution" in result.capture
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize("task", ["use-ref-output", "use-ref-ref-output"])
+def test_uses_output_of_ref_task(run_poe, task):
+    result = run_poe(task, project="refs")
+    assert result.code == 0
+    assert result.stdout == "got hi\n"
+
+
+@pytest.mark.parametrize(
+    ("task", "expected_stdout"),
+    [
+        ("use-graph-ref-output", "got hi hi\n"),
+        # The dep's output isn't captured, only the ref target's
+        ("use-deps-ref-output", "hi\ngot hey\n"),
+    ],
+)
+def test_uses_output_of_ref_task_whose_target_has_deps(run_poe, task, expected_stdout):
+    result = run_poe(task, project="refs")
+    assert result.code == 0
+    assert result.stdout == expected_stdout
+
+
+def test_uses_env_from_ref_task(run_poe):
+    result = run_poe("use-ref-env", project="refs")
+    assert result.code == 0
+    assert result.stdout == "hello\n"
