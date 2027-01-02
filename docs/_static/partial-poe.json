@@ -918,6 +918,12 @@
       "additionalProperties": false,
       "properties": {
         "args": { "$ref": "#/definitions/args_option" },
+        "buffer_prefix": {
+          "default": "line",
+          "description": "How a buffered subtask is prefixed. \"line\" (the default) puts the prefix\nat the start of every line. \"header\" prints the prefix once, on its own\nline, and then the buffered output as the subtask wrote it, so a line\nthat already fills the terminal is not pushed wider by the prefix.\nOnly applies when output_mode is \"buffer\".",
+          "enum": ["line", "header"],
+          "type": "string"
+        },
         "cwd": {
           "description": "Specify the current working directory that this task should run with. This\ncan be a relative path from the project root or an absolute path, and\nenvironment variables can be used in the format ${VAR_NAME}.",
           "pattern": "\\S",
@@ -1039,6 +1045,12 @@
       "additionalProperties": false,
       "properties": {
         "args": { "$ref": "#/definitions/args_option" },
+        "buffer_prefix": {
+          "default": "line",
+          "description": "How a buffered subtask is prefixed. \"line\" (the default) puts the prefix\nat the start of every line. \"header\" prints the prefix once, on its own\nline, and then the buffered output as the subtask wrote it, so a line\nthat already fills the terminal is not pushed wider by the prefix.\nOnly applies when output_mode is \"buffer\".",
+          "enum": ["line", "header"],
+          "type": "string"
+        },
         "case": {
           "anyOf": [
             {
