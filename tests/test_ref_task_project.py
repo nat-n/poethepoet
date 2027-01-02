@@ -159,8 +159,8 @@ def test_ref_project_ignore_fail_warns_at_ref_verbosity(run_poe, task):
         (
             "unset-var-project",
             "show-env",
-            "packages/",
-            ["No poe configuration found from location"],
+            "packages/${NOPE}",
+            ["Variable $NOPE in the project option 'packages/${NOPE}' of task"],
         ),
         ("foo-typo", "chekc", "packages/foo", ["Unrecognized task 'chekc'"]),
         (
@@ -234,7 +234,7 @@ def test_ref_project_errors_are_stacked(
     [
         (
             "blank-project",
-            "Task 'blank-project' could not run 'show-env' in project ${NOPE}",
+            "Task 'blank-project' could not run 'show-env' in project ${NOPE:-}",
             "Project path is empty after templating",
         ),
         (
@@ -418,3 +418,162 @@ async def test_ref_project_cancelled_load_is_not_shared(root_dir, project_load_c
     assert await context.get_loaded_project(foo_dir, io) is loaded
     assert first.cancelled()
     assert len(project_load_calls) == 1
+
+
+@pytest.fixture
+def temp_projects(temp_pyproject):
+    """
+    Create a project with another project in a directory called sub, and return its path
+    """
+
+    def generator(root_config: str, sub_config: str):
+        project_path = temp_pyproject(root_config)
+        project_path.joinpath("sub").mkdir()
+        project_path.joinpath("sub", "pyproject.toml").write_text(sub_config)
+        return project_path
+
+    return generator
+
+
+def test_ref_project_target_with_the_same_name(temp_projects, run_poe_subproc):
+    """
+    Tasks with the same name in different projects are different tasks, so running one
+    within the other isn't recursion.
+    """
+    project_path = temp_projects(
+        """
+        [tool.poe.tasks.check]
+        ref = "check"
+        project = "sub"
+
+        [tool.poe.tasks.all]
+        parallel = ["check"]
+        prefix_stderr = true
+        """,
+        """
+        [tool.poe.tasks.check]
+        interpreter = "python"
+        shell = "import sys; print('sub out'); print('sub err', file=sys.stderr)"
+        """,
+    )
+    result = run_poe_subproc("check", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "sub out\n"
+
+    result = run_poe_subproc("all", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == "check | sub out\n"
+    assert "check | sub err\n" in result.stderr
+
+
+@pytest.mark.parametrize(("max_recursion", "expected_runs"), [(0, 1), (1, 2)])
+def test_ref_project_recursion_via_another_project(
+    temp_projects, run_poe, max_recursion, expected_runs
+):
+    project_path = temp_projects(
+        f"""
+        [tool.poe]
+        max_recursion = {max_recursion}
+
+        [tool.poe.tasks.loop]
+        sequence = ["say", {{ ref = "loop", project = "sub" }}]
+
+        [tool.poe.tasks.say]
+        cmd = "poe_test_echo lap"
+        """,
+        """
+        [tool.poe]
+        max_recursion = 5
+
+        [tool.poe.tasks.loop]
+        ref = "loop"
+        project = ".."
+        """,
+    )
+    result = run_poe("loop", cwd=project_path)
+    assert result.code == 1
+    assert (
+        "Error: Task 'loop' runs within itself, which exceeds the max_recursion of "
+        f"{max_recursion}\n"
+    ) in result.capture
+    assert result.stdout == "lap\n" * expected_runs
+
+
+@pytest.mark.parametrize("option", ["project", "capture_stdout"])
+def test_ref_project_unset_variable_in_path_option(temp_projects, run_poe, option):
+    """
+    As for the cwd option, an unset variable is an error, rather than changing the path
+    """
+    options = {"project": "sub", option: "${NOPE}sub"}
+    project_path = temp_projects(
+        f"""
+        [tool.poe.tasks.check]
+        ref = "check"
+        project = "{options["project"]}"
+        {f'capture_stdout = "{options[option]}"' if option == "capture_stdout" else ""}
+        """,
+        """
+        [tool.poe.tasks.check]
+        cmd = "poe_test_echo checked"
+        """,
+    )
+    result = run_poe("check", cwd=project_path)
+    assert result.code == 1
+    assert (
+        f"Variable $NOPE in the {option} option '${{NOPE}}sub' of task 'check' "
+        "is not set"
+    ) in result.capture
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("ignore_fail", "code", "prefix"), [("false", 1, "Error"), ("true", 0, "Warning")]
+)
+def test_ref_project_reports_why_a_dep_of_the_target_failed(
+    temp_projects, run_poe, ignore_fail, code, prefix
+):
+    project_path = temp_projects(
+        f"""
+        [tool.poe.tasks.r]
+        ref = "main"
+        project = "sub"
+        ignore_fail = {ignore_fail}
+        """,
+        """
+        [tool.poe.tasks.broken]
+        cmd = "poe_test_echo *.nomatch"
+        empty_glob = "fail"
+
+        [tool.poe.tasks.main]
+        cmd = "poe_test_echo main"
+        deps = ["broken"]
+        """,
+    )
+    result = run_poe("r", cwd=project_path)
+    assert result.code == code, result.capture
+    assert (
+        f"{prefix}: Glob pattern '*.nomatch' did not match any files" in result.capture
+    )
+    assert result.stdout == ""
+
+
+def test_ref_project_capture_stdout_in_path_with_dollar(tmp_path, run_poe):
+    """
+    The resolved path to capture stdout to isn't expanded again in the other project
+    """
+    project_path = tmp_path / "a$b"
+    project_path.joinpath("sub").mkdir(parents=True)
+    project_path.joinpath("pyproject.toml").write_text("""
+        [tool.poe.tasks.check]
+        ref = "check"
+        project = "sub"
+        capture_stdout = "out.txt"
+        """)
+    project_path.joinpath("sub", "pyproject.toml").write_text("""
+        [tool.poe.tasks.check]
+        cmd = "poe_test_echo checked"
+        """)
+    result = run_poe("check", cwd=project_path)
+    assert result.code == 0, result.capture
+    assert result.stdout == ""
+    assert project_path.joinpath("out.txt").read_text() == "checked\n"

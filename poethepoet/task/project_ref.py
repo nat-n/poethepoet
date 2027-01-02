@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 
     from ..config import PoeConfig
     from ..context import RunContext
-    from ..env.task_env import TaskEnv
     from ..executor.task_run import PoeTaskRun
     from .base import PoeTask, TaskSpecFactory
 
@@ -36,15 +35,6 @@ class LoadedProject:
 
     config: PoeConfig
     specs: TaskSpecFactory
-
-
-def fill_project_option(project_template: str, env: TaskEnv) -> str:
-    """
-    Fill the template of a project option from the given env.
-    """
-    from ..helpers.parse import parse_template
-
-    return env.fill_template(parse_template(project_template))
 
 
 def resolve_project_path(project_option: str, config: PoeConfig) -> Path:
@@ -167,7 +157,10 @@ async def _run_target_graph(
             except PoeException as error:
                 raise run_error(error)
             await task_state.add_child(dep_task)
-            await dep_task.wait()
+            try:
+                await dep_task.wait(suppress_errors=False)
+            except PoeException as error:
+                raise run_error(error)
             if dep_task.has_failure:
                 raise ExecutionError(
                     f"Task graph aborted after failed task {stage_task.name!r}"

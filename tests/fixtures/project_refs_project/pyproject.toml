@@ -80,7 +80,7 @@ project = "packages/${NOPE}"
 
 [tool.poe.tasks.blank-project]
 ref     = "show-env"
-project = "${NOPE}"
+project = "${NOPE:-}"
 
 [tool.poe.tasks.foo-empty-ref]
 ref     = "${NOPE}"

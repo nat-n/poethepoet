@@ -263,6 +263,13 @@ class PoeConfig:
         return self._source is not None
 
     @property
+    def path(self) -> Path:
+        """
+        The path of the project config file.
+        """
+        return self._project_config.path
+
+    @property
     def project_dir(self) -> Path:
         return self._project_dir
 

@@ -251,7 +251,6 @@ class RefTask(PoeTask):
         """
         from .project_ref import (
             build_target_context,
-            fill_project_option,
             resolve_project_path,
             run_target,
         )
@@ -282,7 +281,10 @@ class RefTask(PoeTask):
             return start_failure
 
         try:
-            if not (filled_project := fill_project_option(project, env)).strip():
+            filled_project = env.parse_option_template(
+                project, option="project", task_name=self.name
+            ).resolve(env)
+            if not filled_project.strip():
                 # Resolving a blank path would silently run the task in this project
                 raise ExecutionError("Project path is empty after templating")
             project_display = filled_project
@@ -308,10 +310,10 @@ class RefTask(PoeTask):
             ):
                 # The file path belongs to this ref, so fill it from this ref's env and
                 # resolve it against this project, as for an in-project ref
-                capture_stdout = str(
-                    self.ctx.config.project_dir.joinpath(
-                        env.fill_template(capture_stdout)
-                    )
+                capture_stdout = self.ctx.config.project_dir.joinpath(
+                    env.parse_option_template(
+                        capture_stdout, option="capture_stdout", task_name=self.name
+                    ).resolve(env)
                 )
             if capture_stdout and not task_spec.accepts_option(
                 "capture_stdout", loaded_project.specs
@@ -415,6 +417,7 @@ class RefTask(PoeTask):
                         )
                     execution_error = ExecutionError(message)
                     execution_error.cause = error.cause
+                    execution_error.causes = (error.cause,) if error.cause else ()
                     raise execution_error from error.__cause__
                 if dep_task.has_failure:
                     raise ExecutionError(

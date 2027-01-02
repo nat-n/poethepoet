@@ -295,7 +295,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         *,
         project_dir: Path | None = None,
         working_dir: Path | None = None,
-        capture_stdout: str | bool = False,
+        capture_stdout: str | Path | bool = False,
         pipe_stderr: bool = False,
         resolve_python: bool = False,
         dry: bool = False,
@@ -311,6 +311,9 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
                 self.env.fill_template(capture_stdout)
             )
             if capture_stdout and isinstance(capture_stdout, str)
+            # A path is already resolved, whereas a string is a template for one
+            else capture_stdout
+            if isinstance(capture_stdout, Path)
             else bool(capture_stdout)
         )
         self.pipe_stderr = pipe_stderr
@@ -333,7 +336,7 @@ class PoeExecutor(metaclass=MetaPoeExecutor):
         env: TaskEnv,
         *,
         working_dir: Path | None = None,
-        capture_stdout: str | bool = False,
+        capture_stdout: str | Path | bool = False,
         pipe_stderr: bool = False,
         resolve_python: bool = False,
         dry: bool = False,

@@ -442,7 +442,7 @@ class PoeTask(metaclass=MetaPoeTask):
             self,
             invocation: tuple[str, ...],
             ctx: TaskContext,
-            capture_stdout: str | bool = False,
+            capture_stdout: str | Path | bool = False,
         ) -> PoeTask:
             return self.task_type(
                 spec=self,
@@ -616,7 +616,7 @@ class PoeTask(metaclass=MetaPoeTask):
         spec: TaskSpec,
         invocation: tuple[str, ...],
         ctx: TaskContext,
-        capture_stdout: str | bool = False,
+        capture_stdout: str | Path | bool = False,
     ):
         self.spec = spec
         self.invocation = invocation
@@ -827,6 +827,7 @@ class PoeTask(metaclass=MetaPoeTask):
             self.name,
             partial(self._handle_run_within_max_recursion, context, task_env),
             named=self.spec.parent is None,
+            recursion_key=(self.ctx.config.path, self.name),
         )
         context.register_async_task(task_state.asyncio_task)
         task_state.add_new_process_callback(context.register_subprocess)
@@ -841,9 +842,9 @@ class PoeTask(metaclass=MetaPoeTask):
         global option allows, in which case it fails like a command would, with an
         error.
         """
-        if task_state.named and task_state.recursions.get(self.name, 0) > (
-            max_recursion := self.ctx.config.max_recursion
-        ):
+        if task_state.named and task_state.recursions.get(
+            task_state.recursion_key, 0
+        ) > (max_recursion := self.ctx.config.max_recursion):
             self.ctx.ui.print_error(
                 ExecutionError(
                     f"Task {self.name!r} runs within itself, which exceeds the "
