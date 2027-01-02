@@ -4,10 +4,12 @@ import pytest
 
 from poethepoet.exceptions import ConfigValidationError, ExecutionError, PoeException
 from poethepoet.io import PoeIO
-from poethepoet.ui import PoeUi
 
 
 def render_error(error):
+    # Importing this while collecting tests would enable colors for every test on CI
+    from poethepoet.ui import PoeUi
+
     output = StringIO()
     PoeUi(io=PoeIO(output=output, error=output, make_default=False)).print_error(error)
     return output.getvalue()
