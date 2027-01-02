@@ -1189,7 +1189,7 @@
     },
     "ref_task": {
       "additionalProperties": false,
-      "if": { "required": ["project"] },
+      "if": { "additionalProperties": true, "required": ["project"] },
       "properties": {
         "args": { "$ref": "#/definitions/args_option" },
         "capture_stdout": {
@@ -1246,12 +1246,12 @@
         }
       },
       "required": ["ref"],
-      "then": { "properties": { "cwd": false } },
+      "then": { "additionalProperties": true, "properties": { "cwd": false } },
       "type": "object"
     },
     "ref_task_with_case": {
       "additionalProperties": false,
-      "if": { "required": ["project"] },
+      "if": { "additionalProperties": true, "required": ["project"] },
       "properties": {
         "args": { "$ref": "#/definitions/args_option" },
         "capture_stdout": {
@@ -1330,7 +1330,7 @@
         }
       },
       "required": ["ref"],
-      "then": { "properties": { "cwd": false } },
+      "then": { "additionalProperties": true, "properties": { "cwd": false } },
       "type": "object"
     },
     "script_task": {
